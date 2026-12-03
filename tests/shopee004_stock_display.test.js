@@ -143,6 +143,18 @@ test('legacy and POS-only requests make zero bridge calls; new route chains read
   assert.equal(r.headers['cache-control'],'no-store');
   assert.equal(r.body.records[0].qtyBranch004,-1);assert.equal(f.state.calls.length,1);
 });
+test('admin stock uses the page availability by default, including unknown quantities', async () => {
+  const f = fixture();
+  const app = appFor(f);
+  const readAdminStock = () => request(app).get('/admin/branch-stock').expect(200);
+  const available = await readAdminStock();
+  assert.equal(available.body.records[0].qtyBranch004, -1);
+  f.state.payload.status = 'review-or-processing-required';
+  const unknown = await readAdminStock();
+  assert.equal(unknown.body.records[0].qtyBranch004, null);
+  assert.equal(unknown.body.records[0].qtyTotalAllBranches, null);
+  assert.equal(unknown.body.records[0].qtyBranch001, 7);
+});
 test('Excel export uses the same availability and preserves unknown as text instead of zero; other branches unchanged',async()=>{
   const f=fixture();f.state.payload.status='review-or-processing-required';const app=appFor(f);
   const r=await request(app).get('/branch-stock/export.xlsx?branchCode=004&stockView=hourly004-shopee')
