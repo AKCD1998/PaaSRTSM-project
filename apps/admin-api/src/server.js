@@ -45,6 +45,7 @@ const { createReconciliationRouter } = require("./routes/reconciliation");
 const { createAdaSyncRouter } = require("./routes/sync-ada");
 const { createSyncRouter } = require("./routes/sync");
 const { createBranchStockRouter } = require("./routes/branch-stock");
+const { automationReadGate, createReadKeyManagement, discovery } = require("./auth/automation-read");
 const { createShopee004StockExceptionsRouter } = require("./routes/shopee004-stock-exceptions");
 const { createHourlyStockEvidenceRouter } = require("./routes/hourly-stock-evidence");
 const { createReviewQueueRouter } = require("./routes/review-queue");
@@ -193,6 +194,7 @@ function createApp(overrides = {}) {
     next();
   });
   app.use(createCorsMiddleware(config));
+  app.use(automationReadGate(db));
   // Raw AdaAcc sync payloads (bulk sales/transfer/receipt backfills) run well past
   // the 1mb default used everywhere else — scope a larger limit to just this path
   // instead of raising it app-wide. Body-parser marks the request body as already
@@ -204,6 +206,10 @@ function createApp(overrides = {}) {
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: false, limit: "1mb" }));
   app.use(cookieParser());
+  app.get(discovery, (_req, res) => res.status(401).json({ error: "Automation key required" }));
+  app.use("/api/admin/automation-keys", createReadKeyManagement({
+    db, requireAuthMiddleware, requireRoleMiddleware: requireRole, requireCsrfMiddleware: requireCsrf,
+  }));
 
   app.use(
     "/internal/product-catalog",

@@ -1785,13 +1785,16 @@ function createBranchStockRouter(deps) {
     }
   });
 
-  router.get("/branch-stock", requireAuthMiddleware, async (req, res, next) => {
+  async function listBranchStock(req, res, next, stockView, maxLimit = Number.MAX_SAFE_INTEGER) {
     const limit = parsePositiveInt(req.query.limit, 25);
     const offset = parseNonNegativeInt(req.query.offset, 0);
-    if (limit == null) {
+    if (!Number.isSafeInteger(limit)) {
       return res.status(400).json({ message: "limit must be a positive integer." });
     }
-    if (offset == null) {
+    if (limit > maxLimit) {
+      return res.status(400).json({ message: `limit must be at most ${maxLimit}.` });
+    }
+    if (!Number.isSafeInteger(offset)) {
       return res.status(400).json({ message: "offset must be a non-negative integer." });
     }
 
@@ -1891,8 +1894,8 @@ function createBranchStockRouter(deps) {
           );
 
       const records = rowsResult.rows.map(mapBranchStockRow);
-      const display = await stockDisplay(req.query.stockView, records, rowsResult.rows);
-      if (req.query.stockView === STOCK_VIEW_SHOPEE) res.set("Cache-Control", "no-store");
+      const display = await stockDisplay(stockView, records, rowsResult.rows);
+      if (stockView === STOCK_VIEW_SHOPEE) res.set("Cache-Control", "no-store");
       return res.json({
         ...display,
         pagination: {
@@ -1904,7 +1907,20 @@ function createBranchStockRouter(deps) {
     } catch (routeError) {
       return next(routeError);
     }
-  });
+  }
+
+  router.get(
+    "/branch-stock",
+    requireAuthMiddleware,
+    (req, res, next) => listBranchStock(req, res, next, req.query.stockView),
+  );
+
+  router.get(
+    "/admin/branch-stock",
+    requireAuthMiddleware,
+    requireRoleMiddleware("admin"),
+    (req, res, next) => listBranchStock(req, res, next, STOCK_VIEW_SHOPEE, 10000),
+  );
 
   // Accumulate-mode history: reads ada.stock_snapshots, an insert-only ledger
   // (unique key includes snapshot_at) populated by the branch_stock_history sync

@@ -445,6 +445,10 @@ function createBranchStockMockDb() {
         };
       }
 
+      if (normalized === "select count(*)::int as total from ada.branch_stock_snapshots") {
+        return { rows: [{ total: state.snapshots.size }] };
+      }
+
       if (normalized.startsWith("select count(*)::int as total from ada.branch_stock_snapshots bs")) {
         const search = String(params[0] || "").toLowerCase();
         const isAllBranchesCount = DISPLAY_BRANCH_CODES.every((branchCode) =>
@@ -513,10 +517,12 @@ function createBranchStockMockDb() {
       }
 
       if (normalized.startsWith("select bs.product_code,")) {
-        const search = String(params[0] || "").toLowerCase();
-        const hasPaging = Number.isFinite(Number(params[1])) && Number.isFinite(Number(params[2]));
-        const limit = hasPaging ? Number(params[1]) : null;
-        const offset = hasPaging ? Number(params[2]) : 0;
+        const unfilteredPage = normalized.endsWith("limit $1 offset $2");
+        const search = unfilteredPage ? "" : String(params[0] || "").toLowerCase();
+        const pageParams = unfilteredPage ? params : params.slice(1);
+        const hasPaging = pageParams.length === 2;
+        const limit = hasPaging ? Number(pageParams[0]) : null;
+        const offset = hasPaging ? Number(pageParams[1]) : 0;
         const isAllBranchesDetail = normalized.includes("as unit_cost_avg_branch_000");
         const branchCodeMatch = normalized.match(/qty_branch_(\d{3})\s*>\s*0/);
         const branchCode = branchCodeMatch?.[1] || null;
@@ -649,6 +655,60 @@ async function loginAsStaff(agent) {
   assert.equal(response.status, 200);
   return response.body.csrf_token;
 }
+
+test("admin branch stock requires an admin login", async () => {
+  const { app } = createTestApp();
+  await request(app).get("/api/admin/branch-stock").expect(401);
+
+  const staff = request.agent(app);
+  await loginAsStaff(staff);
+  await staff.get("/api/admin/branch-stock").expect(403);
+  await staff.get("/api/branch-stock").expect(200);
+});
+
+test("admin branch stock returns the page's stock view, search results and pagination", async (t) => {
+  const { app, db } = createTestApp();
+  for (const code of ["DEMO-01", "DEMO-02", "OTHER"]) {
+    db.state.snapshots.set(code, {
+      product_code: code,
+      product_name_thai: "สินค้าฝึกอ่าน API",
+      unit: "กล่อง",
+      qty_branch_001: 5,
+      qty_branch_004: 2,
+      qty_total_all_branches: 7,
+      synced_at: "2026-12-01T02:00:00.000Z",
+    });
+  }
+  const admin = request.agent(app);
+  await loginAsAdmin(admin);
+  const endpoint = "/api/admin/branch-stock";
+  const first = await admin.get(endpoint).expect(200);
+  assert.deepEqual(first.body.pagination, { limit: 25, offset: 0, total: 3 });
+
+  const firstMatch = await admin.get(endpoint).query({ search: "demo", limit: 1, offset: 0 }).expect(200);
+  assert.deepEqual(firstMatch.body.records.map(row => row.productCode), ["DEMO-01"]);
+  const query = { search: "demo", limit: 1, offset: 1 };
+  const page = await admin.get("/api/branch-stock").query({ ...query, stockView: "hourly004-shopee" }).expect(200);
+  const result = await admin.get(endpoint).query(query).expect(200);
+  assert.equal(result.headers["cache-control"], "no-store");
+  assert.deepEqual(result.body, page.body);
+  assert.deepEqual(result.body.pagination, { limit: 1, offset: 1, total: 2 });
+  assert.deepEqual(result.body.records.map(row => row.productCode), ["DEMO-02"]);
+  assert.equal(result.body.records[0].qtyBranch004, 2);
+  assert.equal(result.body.records[0].qtyTotalAllBranches, 7);
+  assert.equal(result.body.shopeeStock004.status, "disabled");
+  for (const response of [firstMatch, result]) {
+    const { records, pagination } = response.body;
+    t.diagnostic(`GET ${response.req.path} -> ${response.status}  ${JSON.stringify({ productCode: records[0].productCode, pagination })}`);
+  }
+
+  const empty = await admin.get(endpoint).query({ search: "missing" }).expect(200);
+  assert.deepEqual(empty.body.records, []);
+  assert.equal(empty.body.pagination.total, 0);
+  await admin.get(endpoint).query({ limit: 0 }).expect(400);
+  await admin.get(endpoint).query({ limit: 10001 }).expect(400);
+  await admin.get(endpoint).query({ offset: -1 }).expect(400);
+});
 
 test("branch stock sync and listing routes work on the shared backend", async () => {
   const { app, db } = createTestApp();
