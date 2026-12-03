@@ -28,6 +28,7 @@ jobs:
     env:
       SCPDA_ANNUAL_AMEND_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/scpda_annual_amend_test_ci
       SC_AUTOMATION_KEYS_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:5432/sc_key_test_ci
+      STOCK_COUNT_SNAPSHOT_TEST_URL: postgresql://stockcount_fixture:stockcount_fixture@127.0.0.1:5432/stockcount_snapshot_test
       SCPDA_DAILY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/scpda_daily_fixture
       SCPDA004_AREAS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/scpda004_areas_test_ci
       APP_CENTER_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sc_app_center_test_ci
@@ -93,6 +94,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: createdb --host=127.0.0.1 --username=postgres sc_key_test_ci
+
+      - name: Create isolated stock count snapshot test database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE stockcount_fixture LOGIN PASSWORD 'stockcount_fixture'"
+          createdb -h 127.0.0.1 -U postgres --owner=stockcount_fixture stockcount_snapshot_test
 
       - name: Run test suite
         # The archive integration test has its own disposable database.

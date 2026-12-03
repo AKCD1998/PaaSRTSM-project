@@ -45,6 +45,7 @@ const { createReconciliationRouter } = require("./routes/reconciliation");
 const { createAdaSyncRouter } = require("./routes/sync-ada");
 const { createSyncRouter } = require("./routes/sync");
 const { createBranchStockRouter } = require("./routes/branch-stock");
+const { createStockCountUploadRouter, createStockCountReadRouter } = require("./routes/stock-count-snapshots");
 const { automationReadGate, createReadKeyManagement, discovery } = require("./auth/automation-read");
 const { createShopee004StockExceptionsRouter } = require("./routes/shopee004-stock-exceptions");
 const { createHourlyStockEvidenceRouter } = require("./routes/hourly-stock-evidence");
@@ -195,6 +196,9 @@ function createApp(overrides = {}) {
   });
   app.use(createCorsMiddleware(config));
   app.use(automationReadGate(db));
+  app.use("/api/sync/stock-count-snapshots", createStockCountUploadRouter({
+    db, uploadKey: config.stockCount005RetailUploadKey,
+  }));
   // Raw AdaAcc sync payloads (bulk sales/transfer/receipt backfills) run well past
   // the 1mb default used everywhere else — scope a larger limit to just this path
   // instead of raising it app-wide. Body-parser marks the request body as already
@@ -224,6 +228,9 @@ function createApp(overrides = {}) {
   app.use("/api/scpda/counts", createScpdaCountsRouter({ config, db }));
   app.use("/api/stock-lots", createScpdaAdminLotsRouter({ config, db, requireAuthMiddleware, requireCsrfMiddleware: requireCsrf }));
   app.use("/api/stock-check", createScpdaStockCheckRouter({ config, db, requireAuthMiddleware }));
+  app.use("/api/admin/stock-count-snapshots", createStockCountReadRouter({
+    db, requireAuthMiddleware, requireRoleMiddleware: requireRole,
+  }));
   app.use("/api/scpda", createScpdaReadRouter({ config, db }));
   app.use("/api/app-center", createAppCenterRouter({ config, db }));
   app.use("/api/admin/pos-devices", createPosDeviceAdminRouter({ config }));
