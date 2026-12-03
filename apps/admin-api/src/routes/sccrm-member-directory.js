@@ -84,6 +84,9 @@ function createSccrmMemberDirectoryRouter({ config, fetchImpl = global.fetch, ti
         return res.status(response.status).json({ error: codes[body.code] || 'ข้อมูลเปลี่ยนหรือไม่พบสมาชิก กรุณาโหลดรายการใหม่', ...(codes[body.code] ? { code: body.code } : {}) });
       }
       if (!response.ok || !body.ok || (pending && !Array.isArray(body.members)) || (kind === 'options' && (body.member?.id !== req.params.id || !Array.isArray(body.candidates))) || (confirm && (body.memberId !== req.params.id || body.adaCode !== req.body.adaCode))) throw Error('Invalid CRM response');
+      if (kind === 'options' && req.auth.isAutomationRead) {
+        for (const candidate of body.candidates) delete candidate.reviewToken;
+      }
       return res.json(body);
     } catch { if (!res.destroyed) return res.status(503).json({ error: 'ระบบเชื่อมสมาชิกไม่พร้อมใช้งาน กรุณาลองใหม่' }); }
     finally { clearTimeout(timer); res.off('close', disconnected); }

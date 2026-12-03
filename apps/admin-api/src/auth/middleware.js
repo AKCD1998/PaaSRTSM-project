@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const { verifySessionToken } = require("./session");
+const { principal: automationReader } = require("./automation-read");
 
 function requestContextMiddleware(req, res, next) {
   req.requestId = crypto.randomUUID();
@@ -64,6 +65,10 @@ function clearLoginFailures(req) {
 
 function requireAuth(config) {
   return function authMiddleware(req, res, next) {
+    if (req[automationReader]) {
+      req.auth = req[automationReader];
+      return next();
+    }
     const token = req.cookies?.[config.cookieName];
     const decoded = verifySessionToken(token, config);
     if (!decoded || !decoded.sub || !decoded.role) {
