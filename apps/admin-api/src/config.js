@@ -286,6 +286,7 @@ function loadConfig(env = process.env) {
     hourlyStockEvidenceMaxSlotDelaySeconds: /^\d+$/.test(String(env.HOURLY_STOCK_EVIDENCE_MAX_SLOT_DELAY_SECONDS || ""))
       ? Number(env.HOURLY_STOCK_EVIDENCE_MAX_SLOT_DELAY_SECONDS) : null,
     syncV2AllowedDatasets: parseCsvSet(env.SYNC_V2_ALLOWED_DATASETS || "", { lowercase: true }),
+    stockCount005RetailUploadKey: env.STOCK_COUNT_005_RETAIL_UPLOAD_KEY || "",
     syncV2AllowedBranches: parseCsvSet(env.SYNC_V2_ALLOWED_BRANCHES || ""),
     syncV2MaxBatchRecords: parseIntWithFallback(env.SYNC_V2_MAX_BATCH_RECORDS, 100),
     featureTransferDeltaApply: parseBool(env.FEATURE_TRANSFER_DELTA_APPLY, false),
