@@ -46,6 +46,7 @@ const { createAdaSyncRouter } = require("./routes/sync-ada");
 const { createSyncRouter } = require("./routes/sync");
 const { createBranchStockRouter } = require("./routes/branch-stock");
 const { createStockCountUploadRouter, createStockCountReadRouter } = require("./routes/stock-count-snapshots");
+const { createStockCountJobsRouter } = require("./routes/stock-count-jobs");
 const { automationReadGate, createReadKeyManagement, discovery } = require("./auth/automation-read");
 const { createShopee004StockExceptionsRouter } = require("./routes/shopee004-stock-exceptions");
 const { createHourlyStockEvidenceRouter } = require("./routes/hourly-stock-evidence");
@@ -196,6 +197,7 @@ function createApp(overrides = {}) {
   });
   app.use(createCorsMiddleware(config));
   app.use(automationReadGate(db));
+  app.use("/api/stock-count-jobs", createStockCountJobsRouter({ config, db }));
   app.use("/api/sync/stock-count-snapshots", createStockCountUploadRouter({
     db, uploadKey: config.stockCount005RetailUploadKey,
   }));
