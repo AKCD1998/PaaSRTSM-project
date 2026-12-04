@@ -66,7 +66,14 @@ SELECT COUNT(*) AS ActiveDocuments,
        (SELECT COUNT(*) FROM pendingUploads h
         WHERE NOT EXISTS (SELECT 1 FROM dbo.TPSTLogInSub l
           WHERE l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode
-            AND l.FTLogStatus='2' AND l.FTLogStaPrc='1')) AS RegisterBillsNotReady
+            AND l.FTLogStatus='2' AND l.FTLogStaPrc='1')) AS RegisterBillsNotReady,
+       (SELECT COUNT(*) FROM pendingUploads h
+        WHERE EXISTS (SELECT 1 FROM dbo.TPSTLogInSub l
+          WHERE l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode
+            AND l.FTLogStatus='1' AND l.FTLogStaPrc='1')
+        AND NOT EXISTS (SELECT 1 FROM dbo.TPSTLogInSub l
+          WHERE l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode
+            AND l.FTLogStatus='2' AND l.FTLogStaPrc='1')) AS RegisterBillsOpenShift
 FROM dbo.TPSTSalHD
 WHERE FTBchCode='005' AND FTShdDocType IN ('1','9') AND FTShdStaDoc='1'
   AND FDShdDocDate>=@Day AND FDShdDocDate<DATEADD(day,1,@Day);
@@ -83,6 +90,7 @@ WHERE FTBchCode='005' AND FTShdDocType IN ('1','9') AND FTShdStaDoc='1'
                 unmarkedDocuments = $active - $marked; bufferedDocuments = [int]$reader['BufferedDocuments']
                 registerBillsAwaitingUpload = [int]$reader['RegisterBillsAwaitingUpload']
                 registerBillsNotReady = [int]$reader['RegisterBillsNotReady']
+                registerBillsOpenShift = [int]$reader['RegisterBillsOpenShift']
             }
         } finally { $reader.Dispose() }
     } finally { $connection.Dispose() }
@@ -91,11 +99,8 @@ WHERE FTBchCode='005' AND FTShdDocType IN ('1','9') AND FTShdStaDoc='1'
 function Invoke-VerifiedAdaProcessor([datetime]$BusinessDate) {
     if (!(Test-ProcessorConfigured)) { return @{ status = 'blocked'; reason = 'processor_unverified' } }
     $preview = Get-AdaPreview $BusinessDate
-    if ($preview.registerBillsNotReady -gt 0 -or $preview.bufferedDocuments -gt 0) {
+    if ($preview.registerBillsNotReady -ne $preview.registerBillsOpenShift -or $preview.bufferedDocuments -gt 0) {
         return @{ status = 'blocked'; reason = 'register_uploads_not_ready' }
-    }
-    if (($preview.unmarkedDocuments + $preview.registerBillsAwaitingUpload) -eq 0) {
-        return @{ status = 'blocked'; reason = 'no_pending_receipts' }
     }
 
     $connection = Get-AdaConnection
@@ -112,10 +117,16 @@ function Invoke-VerifiedAdaProcessor([datetime]$BusinessDate) {
         $results = @(& $ProcessorScript -BusinessDate $BusinessDate)
         if ($results.Count -ne 1) { return @{ status = 'needs_review'; reason = 'processor_evidence_incomplete' } }
         $result = $results[0]
-        $required = @('warehouse', 'stockCard', 'saleStatus', 'receiptSummary', 'backup')
         if ($null -eq $result -or $result.backupSetId -isnot [int] -or $result.backupSetId -le 0 -or
-            !($result.evidence -is [Collections.IDictionary]) -or
-            @($required | Where-Object { $result.evidence[$_] -isnot [bool] -or !$result.evidence[$_] }).Count) {
+            !($result.evidence -is [Collections.IDictionary]) -or $null -eq $result.counts -or
+            $result.counts.SkippedRegisterBills -isnot [int] -or $result.counts.SkippedRegisterBills -lt 0) {
+            return @{ status = 'needs_review'; reason = 'processor_evidence_incomplete' }
+        }
+        $noWork = $result.counts.Bills -eq 0
+        $required = if ($noWork) { @('noEligibleBills', 'backup') } else {
+            @('warehouse', 'stockCard', 'saleStatus', 'receiptSummary', 'backup')
+        }
+        if (@($required | Where-Object { $result.evidence[$_] -isnot [bool] -or !$result.evidence[$_] }).Count) {
             return @{ status = 'needs_review'; reason = 'processor_evidence_incomplete' }
         }
 
@@ -129,24 +140,27 @@ WHERE database_name=N'AdaAcc' AND type='D'
   AND backup_set_id=@BackupSetId
   AND backup_start_date>=DATEADD(millisecond, -DATEPART(millisecond, @Started), @Started)
   AND backup_finish_date IS NOT NULL
-  AND EXISTS (SELECT 1 FROM dbo.TSysLog WHERE FTSlgCode='PRC'
+  AND (@NoWork=1 OR EXISTS (SELECT 1 FROM dbo.TSysLog WHERE FTSlgCode='PRC'
        AND FDDateIns>=CONVERT(char(8), @Started, 112)
        AND FDDateIns<DATEADD(day, 1, CONVERT(char(8), @Started, 112))
        AND FTTimeIns>=CONVERT(char(8), @Started, 108)
-       AND FTSlgOld=@Summary AND FTSlgNew LIKE N'Processing completed.%');
+       AND FTSlgOld=@Summary AND FTSlgNew LIKE N'Processing completed.%'));
 '@
         $check.Parameters.Add('@Started', [Data.SqlDbType]::DateTime).Value = $started
         $check.Parameters.Add('@BackupSetId', [Data.SqlDbType]::Int).Value = $result.backupSetId
         $check.Parameters.Add('@Summary', [Data.SqlDbType]::NVarChar, 120).Value = 'รวมยอด ใบเสร็จอย่างย่อ'
+        $check.Parameters.Add('@NoWork', [Data.SqlDbType]::Bit).Value = $noWork
         $backupId = $check.ExecuteScalar()
         if ($backupId -is [DBNull] -or !$backupId) {
             return @{ status='needs_review'; reason='sql_readback_incomplete' }
         }
+        $operation = if ($noWork) { 'no_eligible_bills' } else { $true }
         return @{
             status = 'completed'; backupSetId = [int]$backupId
-            operations = @{ salesStock = $true; receiptSummary = $true; backup = $true }
+            operations = @{ salesStock = $operation; receiptSummary = $operation; backup = $true }
             evidence = $result.evidence
             counts = @{ bills = $result.counts.Bills; cardRows = $result.counts.Cards; warehouseSkus = $result.counts.WarehouseCodes }
+            registerBillsSkipped = $result.counts.SkippedRegisterBills
         }
     } finally { $connection.Dispose() }
 }

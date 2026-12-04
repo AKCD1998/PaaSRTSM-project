@@ -5,7 +5,7 @@ const { randomUUID, timingSafeEqual } = require("node:crypto");
 
 const branchCode = "005";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const fields = "job_id, business_date::text, phase, status, lease_until, preview_receipt, apply_receipt, updated_at";
+const fields = "job_id, business_date::text, phase, status, lease_until, preview_receipt, apply_receipt, prior_apply_receipts, updated_at";
 const readJson = express.json({ limit: "8kb" });
 const operations = ["salesStock", "receiptSummary", "backup"];
 const evidence = ["warehouse", "stockCard", "saleStatus", "receiptSummary", "backup"];
@@ -29,7 +29,7 @@ function publicJob(row) {
   return {
     jobId: row.job_id, branchCode, businessDate: row.business_date,
     phase: row.phase, status: expiredApply ? "needs_review" : row.status,
-    preview: row.preview_receipt, result: row.apply_receipt, updatedAt: row.updated_at,
+    preview: row.preview_receipt, result: row.apply_receipt, priorApplyReceipts: row.prior_apply_receipts, updatedAt: row.updated_at,
   };
 }
 
@@ -41,9 +41,11 @@ function normalizedReceipt(receipt, phase) {
   if (phase === "preview" && receipt?.status === "previewed") {
     const counts = ["activeDocuments", "markedDocuments", "unmarkedDocuments", "bufferedDocuments",
       "registerBillsAwaitingUpload", "registerBillsNotReady"];
+    if (Object.hasOwn(receipt, "registerBillsOpenShift")) counts.push("registerBillsOpenShift");
     if (!counts.every(key => Number.isSafeInteger(receipt[key]) && receipt[key] >= 0) ||
         receipt.markedDocuments + receipt.unmarkedDocuments !== receipt.activeDocuments ||
         receipt.registerBillsNotReady > receipt.registerBillsAwaitingUpload ||
+        receipt.registerBillsOpenShift > receipt.registerBillsNotReady ||
         typeof receipt.processorConfigured !== "boolean") return null;
     return {
       status: "previewed", processorConfigured: receipt.processorConfigured,
@@ -56,12 +58,27 @@ function normalizedReceipt(receipt, phase) {
   }
   if (phase === "apply" && receipt?.status === "completed") {
     const counts = ["bills", "cardRows", "warehouseSkus"];
+    const hasSkippedCount = Object.hasOwn(receipt, "registerBillsSkipped");
+    if (hasSkippedCount && (!Number.isSafeInteger(receipt.registerBillsSkipped) || receipt.registerBillsSkipped < 0)) return null;
+    if (hasSkippedCount && counts.every(key => receipt.counts?.[key] === 0) &&
+        receipt.operations?.salesStock === "no_eligible_bills" &&
+        receipt.operations?.receiptSummary === "no_eligible_bills" &&
+        receipt.operations?.backup === true && receipt.evidence?.backup === true &&
+        receipt.evidence?.noEligibleBills === true && Number.isSafeInteger(receipt.backupSetId) && receipt.backupSetId > 0) {
+      return {
+        status: "completed", backupSetId: receipt.backupSetId, registerBillsSkipped: receipt.registerBillsSkipped,
+        operations: { salesStock: "no_eligible_bills", receiptSummary: "no_eligible_bills", backup: true },
+        evidence: { backup: true, noEligibleBills: true },
+        counts: { bills: 0, cardRows: 0, warehouseSkus: 0 },
+      };
+    }
     if (!operations.every(key => receipt.operations?.[key] === true) ||
         !evidence.every(key => receipt.evidence?.[key] === true) ||
         !counts.every(key => Number.isSafeInteger(receipt.counts?.[key]) && receipt.counts[key] > 0) ||
         !Number.isSafeInteger(receipt.backupSetId) || receipt.backupSetId <= 0) return null;
     return {
       status: "completed", backupSetId: receipt.backupSetId,
+      ...(hasSkippedCount ? { registerBillsSkipped: receipt.registerBillsSkipped } : {}),
       operations: Object.fromEntries(operations.map(key => [key, true])),
       evidence: Object.fromEntries(evidence.map(key => [key, true])),
       counts: Object.fromEntries(counts.map(key => [key, receipt.counts[key]])),
@@ -128,9 +145,14 @@ function createStoreClose005Router({ config, db }) {
   router.post("/:id/recheck", submit, send(async (req, res) => {
     const requeued = await db.query(
       `UPDATE ingest.store_close_jobs_005 SET phase='preview', status='queued', lease_id=NULL, lease_until=NULL,
+         prior_apply_receipts=CASE WHEN status='completed' THEN prior_apply_receipts ||
+           jsonb_build_array(jsonb_build_object('completedAt', updated_at, 'receipt', apply_receipt))
+           ELSE prior_apply_receipts END,
          preview_receipt=NULL, apply_receipt=NULL, updated_at=now()
        WHERE job_id=$1 AND ((phase='preview' AND status IN ('blocked','previewed'))
-         OR (phase='apply' AND status='blocked' AND apply_receipt->>'reason'=ANY($2::text[])))
+         OR (phase='apply' AND status='blocked' AND apply_receipt->>'reason'=ANY($2::text[]))
+         OR (phase='apply' AND status='completed' AND (apply_receipt->>'registerBillsSkipped')::numeric>0
+             AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date))
        RETURNING ${fields}`,
       [req.params.id, safeApplyBlocks],
     );
@@ -146,10 +168,11 @@ function createStoreClose005Router({ config, db }) {
        SET phase='apply', status='queued', lease_id=NULL, lease_until=NULL, updated_at=now()
        WHERE job_id=$1 AND phase='preview' AND status='previewed'
          AND preview_receipt->'processorConfigured'='true'::jsonb
-         AND preview_receipt->'registerBillsNotReady'='0'::jsonb
          AND preview_receipt->'bufferedDocuments'='0'::jsonb
-         AND ((preview_receipt->>'unmarkedDocuments')::numeric +
-              (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0
+         AND (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
+           OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
+             AND ((preview_receipt->>'unmarkedDocuments')::numeric +
+                  (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))
          AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date RETURNING ${fields}`,
       [req.params.id],
     );
@@ -158,7 +181,7 @@ function createStoreClose005Router({ config, db }) {
       `SELECT ${fields} FROM ingest.store_close_jobs_005 WHERE job_id=$1 AND phase='apply'`, [req.params.id],
     );
     if (existing.rowCount) return res.json(publicJob(existing.rows[0]));
-    return res.status(409).json({ error: "Today's preview must confirm the processor and that register uploads are ready" });
+    return res.status(409).json({ error: "Today's preview must confirm the processor and explain any held register uploads" });
   }));
 
   router.post("/claim", receiver, readJson, send(async (req, res) => {

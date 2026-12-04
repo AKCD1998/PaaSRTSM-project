@@ -52,11 +52,14 @@ test("005 close queue and PowerShell Receiver on an isolated database", { skip: 
   }).app;
 
   const migration = readFileSync(join(__dirname, "../migrations/099_add_store_close_jobs_005.sql"), "utf8");
+  const historyMigration = readFileSync(join(__dirname, "../migrations/100_archive_store_close_005_apply_receipts.sql"), "utf8");
   let listener;
   try {
     await db.query("CREATE SCHEMA IF NOT EXISTS ingest");
     await db.query(migration);
     await db.query(migration);
+    await db.query(historyMigration);
+    await db.query(historyMigration);
     await db.query("TRUNCATE ingest.store_close_jobs_005");
     listener = await new Promise(resolve => {
       const server = appFor(true).listen(0, "127.0.0.1", () => resolve(server));
@@ -69,6 +72,7 @@ test("005 close queue and PowerShell Receiver on an isolated database", { skip: 
     const get = id => http.get(queue + "/" + id).set("X-Store-Close-Key", submitKey);
     const authorize = id => http.post(queue + "/" + id + "/authorize")
       .set("X-Store-Close-Key", submitKey).send({ confirm: true });
+    const recheck = id => http.post(queue + "/" + id + "/recheck").set("X-Store-Close-Key", submitKey);
     const claim = allowApply => http.post(queue + "/claim")
       .set("X-Store-Close-Key", receiverKey).send({ allowApply });
     const finish = (job, receipt, leaseId = job.leaseId) => http.post(queue + "/" + job.jobId + "/complete")
@@ -158,17 +162,41 @@ test("005 close queue and PowerShell Receiver on an isolated database", { skip: 
       assert.equal((await receiver(url, { allowApply: true })).status, "idle");
     });
 
+    await t.test("skips open shifts, reports backup-only, and retains the receipt when rechecking", async () => {
+      await db.query("DELETE FROM ingest.store_close_jobs_005 WHERE job_id=$1", [id]);
+      id = (await submit(requested).expect(201)).body.jobId;
+      const unknown = await receiver(url, { outcome: "unknown_shift" });
+      assert.equal(unknown.preview.registerBillsOpenShift, 4);
+      await authorize(id).expect(409);
+      await recheck(id).expect(200);
+      const openOnly = await receiver(url, { outcome: "open_only" });
+      assert.equal(openOnly.preview.registerBillsOpenShift, 5);
+      await authorize(id).expect(200);
+      const completed = await receiver(url, { allowApply: true, outcome: "open_only" });
+      assert.equal(completed.status, "completed");
+      assert.equal(completed.result.registerBillsSkipped, 5);
+      assert.deepEqual(completed.result.operations,
+        { salesStock: "no_eligible_bills", receiptSummary: "no_eligible_bills", backup: true });
+      const queued = (await recheck(id).expect(200)).body;
+      assert.deepEqual(queued.priorApplyReceipts.map(item => item.receipt), [completed.result]);
+      const mixed = await receiver(url, { outcome: "mixed" });
+      assert.equal(mixed.preview.unmarkedDocuments, 1);
+      assert.equal(mixed.preview.registerBillsOpenShift, 5);
+      await authorize(id).expect(200);
+    });
+
     const adaDirectory = process.env.STORE_CLOSE_005_ADA_COPY_DIRECTORY;
     await t.test("real Ada procedures and verified backup on the restored 005 copy", { skip: !adaDirectory }, async () => {
       assert.equal(date, "2026-12-04", "the observed receipt fixture is pinned to 4 December");
       await db.query("DELETE FROM ingest.store_close_jobs_005 WHERE job_id=$1", [id]);
       id = (await submit(requested).expect(201)).body.jobId;
-      assert.equal((await receiver(url)).status, "previewed");
+      assert.equal((await receiver(url, { outcome: "mixed" })).status, "previewed");
       await authorize(id).expect(200);
       const result = await receiver(url, { allowApply: true, adaDirectory });
       assert.equal(result.status, "completed", JSON.stringify(result));
       assert.equal(result.jobId, id);
       assert.deepEqual(result.result.counts, { bills: 31, cardRows: 70, warehouseSkus: 66 });
+      assert.equal(result.result.registerBillsSkipped, 3);
       assert.ok(result.result.backupSetId > 0);
       assert.equal((await receiver(url, { allowApply: true, adaDirectory })).status, "idle");
     });
