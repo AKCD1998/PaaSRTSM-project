@@ -4,7 +4,8 @@
 
 ## สถานะรุ่นนี้
 
-- API, migration และ PowerShell Receiver มีโหมด Preview ที่อ่านทั้งบิลกลางและบิลชำระแล้วในตารางพักแยกแต่ละ POS โดยแจ้งจำนวนบิลที่ยังไม่พร้อมนำเข้าเมื่อผลัดยังเปิด ตัวรันตรวจเงื่อนไขนี้ซ้ำก่อนเรียก Ada
+- Preview แสดงยอดบิลกลาง บิลรอนำเข้า และ `registerBillsOpenShift` ซึ่งคือบิลชำระแล้วที่อยู่ในผลัดเปิด (`1/1`) ตัวประมวลผลนำเข้าเฉพาะผลัดที่ปิดและพร้อม (`2/1`) และรายงาน `registerBillsSkipped` จากการรันจริง ถ้าไม่รู้สถานะผลัดหรือพบข้อมูลพักในฐานกลางจะพักงาน
+- ถ้าไม่มีบิลพร้อม จะตรวจชุดสำรองจริงและคืน `no_eligible_bills` สำหรับปรับสต๊อกและรวมยอดเอกสาร งานจะแสดงจำนวนบิลที่ข้าม และเปิด Preview ใหม่หลังบิลพร้อมได้ ผล Apply ก่อนหน้าจะอยู่ใน `priorApplyReceipts`
 - `Invoke-AdaStoreClose005.ps1` เรียก SQL เดิมของ Ada สำหรับใบย่อขาย/คืนปกติใน 005 / 001 และสร้าง full backup แบบ copy-only พร้อมตรวจ checksum ตัวเรียกส่งจำนวนบิล แถว Stock Card และรหัสคลังกลับด้วย
 - ทดสอบใบขายจริง 31 ใบจากฐานสำเนาก่อนการประมวลผลวันที่ 4 ธ.ค. 2569 โดยเทียบกับผลรันคำสั่งอ้างอิงจาก Trace ในสำเนาอีกชุด ผลที่เทียบตรงกันคือหัวบิลและยอดชำระ 31 ใบ บรรทัดขาย 72 แถว Stock Card 70 แถว ยอด Retail 6,876 รหัส และ cache ยอดรออนุมัติ 3,466 รหัส
 - ทดสอบบิลคืนจริงวันที่ 2 ธ.ค. 2569 จำนวนหนึ่งใบ โดยย้อนเฉพาะสถานะและสต๊อกที่เกี่ยวข้องใน transaction บนสำเนา เทียบ Stock Card ยอดคลัง สถานะ และข้อมูลผู้ซื้อกับผลบันทึกเดิมของ Ada แล้ว rollback การทดสอบ กรณีนี้ใช้ผลหลังรันจริงที่เก็บในฐานเป็นตัวเทียบ ส่วนสถานะก่อนรันเป็นสถานะที่สร้างคืนจากหลักฐาน ทดสอบชุดผสม 31 ขาย + 1 คืนใน transaction ที่สร้างขึ้นในสำเนาแล้วผ่านเช่นกัน
@@ -20,7 +21,7 @@
 | Chavit | `POST /api/store-close-jobs` พร้อม `{"branchCode":"005","businessDate":"2026-12-04"}` | เลขงาน ใช้วันที่ธุรกิจในเวลาไทย |
 | Chavit | `GET /api/store-close-jobs/:id` | สถานะและผลจาก POS1 |
 | Chavit | `POST /api/store-close-jobs/:id/authorize` พร้อม `{"confirm":true}` | ส่ง Apply เมื่อผู้ใช้สั่ง, Preview ของวันนี้พบตัวเรียกที่ผ่านการตรึง และเปิด `STORE_CLOSE_005_ENABLE_APPLY=true` แล้ว |
-| Chavit | `POST /api/store-close-jobs/:id/recheck` | ตรวจใหม่เมื่อ Preview จบแล้วหรืองานหยุดก่อนเริ่มเขียน |
+| Chavit | `POST /api/store-close-jobs/:id/recheck` | ตรวจใหม่เมื่อ Preview จบ งานหยุดก่อนเขียน หรือ Apply สำเร็จแต่รายงานบิลผลัดเปิดที่ข้ามในวันนี้ |
 | POS1 | `POST /api/store-close-jobs/claim` | รับงานด้วย lease |
 | POS1 | `POST /api/store-close-jobs/:id/complete` | คืนผลตาม jobId, phase และ lease เดิม |
 
@@ -32,7 +33,7 @@
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\Receive-StoreClose005.ps1
 ```
 
-เพิ่ม `-CheckOnly` เมื่อต้องการอ่านสถานะจาก SQL ของ POS1 โดยตรงในบัญชีที่จะรันจริง โหมดนี้คืน JSON โดยไม่ติดต่อ StockDay และไม่ต้องใช้คีย์คิว ค่า `registerBillsAwaitingUpload` คือบิลชำระแล้วที่ยังไม่เข้าฐานกลาง ค่า `registerBillsNotReady` คือส่วนที่ Ada ยังไม่นำเข้าเพราะผลัดของบิลยังไม่อยู่ในสถานะพร้อม หากมีรายการกลุ่มหลัง Apply จะรอตรวจใหม่
+เพิ่ม `-CheckOnly` เมื่อต้องการอ่านสถานะจาก SQL ของ POS1 โดยตรง โหมดนี้คืน JSON โดยไม่ติดต่อ StockDay ค่า `registerBillsAwaitingUpload` คือบิลชำระแล้วที่ยังไม่เข้าฐานกลาง ค่า `registerBillsNotReady` คือส่วนที่ยังไม่พร้อม ส่วนต่างระหว่าง `registerBillsNotReady` กับ `registerBillsOpenShift` คือจำนวนที่ยังอธิบายด้วยผลัดเปิดไม่ได้ คิวจะพักเมื่อพบส่วนต่างดังกล่าว Preview จาก Receiver รุ่นเดิมยังใช้เกณฑ์เดิม
 
 ตัวเรียก `Invoke-AdaStoreClose005.ps1` ต้องวางคู่กับ `Close-Store005-ObservedSales.sql` และรับ `-BusinessDate` ชนิด `DateTime` โดยใช้จังหวะตัดยอดที่สาขายืนยัน ตั้ง `STORE_CLOSE_005_ADA_OPERATOR` ให้เป็นรหัสผู้รับผิดชอบ และ `STORE_CLOSE_005_ADA_SQL_SHA256` เป็น hash ของ SQL ที่ผ่านการตรวจ ตัวเรียกตรวจยอดคลัง Stock Card สถานะ และข้อมูลใบเสร็จก่อน commit ส่วน Receiver ตรวจซ้ำร่องรอย SQL backup กับ log รวมใบเสร็จในฐานเดียวกัน
 

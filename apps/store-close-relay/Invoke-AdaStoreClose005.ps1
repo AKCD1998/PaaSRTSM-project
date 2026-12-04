@@ -95,15 +95,23 @@ ORDER BY b.backup_set_id DESC;
                 $results += [pscustomobject]@{
                     Bills = [int]$reader['BillCount']; Cards = [int]$reader['CardCount']
                     WarehouseCodes = [int]$reader['WarehouseCodes']
+                    SkippedRegisterBills = [int]$reader['SkippedRegisterBills']
                 }
             }
         } while ($reader.NextResult())
     } finally { $reader.Dispose() }
-    if ($results.Count -ne 1 -or $results[0].Bills -le 0) { throw 'Missing verified Ada results.' }
+    if ($results.Count -ne 1 -or $results[0].SkippedRegisterBills -lt 0) { throw 'Missing verified Ada results.' }
+    $counts = $results[0]
+    if ($counts.Bills -eq 0 -and $counts.Cards -eq 0 -and $counts.WarehouseCodes -eq 0) {
+        return @{ backupSetId = [int]$backupId; evidence = @{ noEligibleBills=$true; backup=$true }; counts = $counts }
+    }
+    if ($counts.Bills -le 0 -or $counts.Cards -le 0 -or $counts.WarehouseCodes -le 0) {
+        throw 'Inconsistent Ada posting totals.'
+    }
 
     return @{
         backupSetId = [int]$backupId
         evidence = @{ warehouse=$true; stockCard=$true; saleStatus=$true; receiptSummary=$true; backup=$true }
-        counts = $results[0]
+        counts = $counts
     }
 } finally { $connection.Dispose() }

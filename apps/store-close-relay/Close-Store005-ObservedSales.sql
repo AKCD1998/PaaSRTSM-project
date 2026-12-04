@@ -5,7 +5,7 @@ SET LOCK_TIMEOUT 5000;
 -- @Day, @Operator, and @WorkName are typed SqlCommand parameters.
 -- This route is scoped to ordinary paid simplified sale/return receipts in 005/001.
 DECLARE @branch varchar(3), @startTime datetime, @dayText varchar(10), @time varchar(10);
-DECLARE @rc int, @pos varchar(3), @sql nvarchar(max), @doc varchar(30), @kind varchar(1);
+DECLARE @rc int, @pos varchar(3), @sql nvarchar(max), @doc varchar(30), @kind varchar(1), @skipped int;
 DECLARE @clearStage nvarchar(max);
 SET @clearStage=N'
   DELETE dbo.TCNTmpPrcStkCard WHERE FTComName=@name;
@@ -32,31 +32,42 @@ BEGIN TRY
   IF EXISTS (SELECT 1 FROM dbo.TPSTLogInSub WHERE FTLogStatus='2' AND FTLogStaPrc='1'
              AND FTPosCode NOT IN ('001','002'))
     RAISERROR('Unverified POS upload source.',16,1);
+  SELECT DISTINCT FTPosCode,FTLogCode INTO #ReadyShifts FROM dbo.TPSTLogInSub WITH(UPDLOCK)
+    WHERE FTLogStatus='2' AND FTLogStaPrc='1' AND FTPosCode IN ('001','002');
+  SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode,FTShdDocNo,FTShdDocType,FTShdStaPaid,FTShdStaDoc
+    INTO #RegisterBills FROM dbo.TSHD001
+    UNION ALL
+    SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode,FTShdDocNo,FTShdDocType,FTShdStaPaid,FTShdStaDoc FROM dbo.TSHD002;
   IF EXISTS (
-    SELECT 1 FROM (
-      SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode,FTShdDocNo,FTShdDocType,FTShdStaPaid,FTShdStaDoc FROM dbo.TSHD001
-      UNION ALL
-      SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode,FTShdDocNo,FTShdDocType,FTShdStaPaid,FTShdStaDoc FROM dbo.TSHD002
-    ) h
+    SELECT 1 FROM #RegisterBills h JOIN #ReadyShifts l ON l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode
+    WHERE ISNULL(h.FTBchCode,'')<>@branch OR h.FDShdDocDate IS NULL OR h.FDShdDocDate<>@Day
+  ) RAISERROR('Pending upload is outside the tested branch or day.',16,1);
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM #ReadyShifts s WHERE s.FTPosCode=h.FTPosCode AND s.FTLogCode=h.FTLogCode) THEN 2
+              WHEN EXISTS (SELECT 1 FROM dbo.TPSTLogInSub s WHERE s.FTPosCode=h.FTPosCode AND s.FTLogCode=h.FTLogCode
+                   AND s.FTLogStatus='1' AND s.FTLogStaPrc='1') THEN 1
+              ELSE 0 END AS ShiftState
+    INTO #PendingRegister FROM #RegisterBills h
     WHERE h.FTBchCode=@branch AND h.FDShdDocDate>=@Day AND h.FDShdDocDate<DATEADD(day,1,@Day)
       AND h.FTShdStaPaid='3' AND h.FTShdStaDoc='1'
       AND NOT EXISTS (SELECT 1 FROM dbo.TPSTSalHD m
-        WHERE m.FTBchCode=h.FTBchCode AND m.FTShdDocNo=h.FTShdDocNo AND m.FTShdDocType=h.FTShdDocType)
-      AND NOT EXISTS (SELECT 1 FROM dbo.TPSTLogInSub l
-        WHERE l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode
-          AND l.FTLogStatus='2' AND l.FTLogStaPrc='1')
-  ) RAISERROR('A paid register bill is still waiting for a closed upload.',16,1);
-  IF EXISTS (
-    SELECT 1 FROM (
-      SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode FROM dbo.TSHD001
-      UNION ALL
-      SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode FROM dbo.TSHD002
-    ) h JOIN dbo.TPSTLogInSub l ON l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode
-    WHERE l.FTLogStatus='2' AND l.FTLogStaPrc='1'
-      AND (ISNULL(h.FTBchCode,'')<>@branch OR h.FDShdDocDate IS NULL OR h.FDShdDocDate<>@Day)
-  ) RAISERROR('Pending upload is outside the tested branch or day.',16,1);
+        WHERE m.FTBchCode=h.FTBchCode AND m.FTShdDocNo=h.FTShdDocNo AND m.FTShdDocType=h.FTShdDocType);
+  IF EXISTS (SELECT 1 FROM #PendingRegister WHERE ShiftState=0)
+    RAISERROR('A paid register bill has an unrecognized upload status.',16,1);
+  SELECT @skipped=COUNT(*) FROM #PendingRegister WHERE ShiftState=1;
+  IF NOT EXISTS (SELECT 1 FROM #PendingRegister WHERE ShiftState=2)
+     AND NOT EXISTS (SELECT 1 FROM dbo.TPSTSalHD
+       WHERE FDShdDocDate>=@Day AND FDShdDocDate<DATEADD(day,1,@Day) AND FTShdStaDoc='1'
+         AND (ISNULL(FTShdStaPrcDoc,'')='' OR ISNULL(FTShdStaVatUpld,'')=''))
+  BEGIN
+    DELETE dbo.TCNTLockDoc WHERE FTLokDocNo='PA' AND FTLokDocType='0' AND FTLokHwName=@WorkName;
+    COMMIT TRANSACTION;
+    SELECT 0 AS BillCount,0 AS CardCount,0 AS WarehouseCodes,@skipped AS SkippedRegisterBills;
+    RETURN;
+  END;
 
   -- Ada's daily processing imports the completed uploads for the two registers.
+  SELECT DISTINCT h.FTPosCode,h.FTShdDocNo INTO #ReadyRegisterBills FROM #RegisterBills h
+    JOIN #ReadyShifts l ON l.FTPosCode=h.FTPosCode AND l.FTLogCode=h.FTLogCode;
   UPDATE dbo.TPSTLogIn SET FTLogStatus='2',FTLogStaPrc='2'
   WHERE (FTPosCode='' OR FTPosCode IS NULL) AND FTUsrCode<>'';
   SET @pos='001';
@@ -66,32 +77,39 @@ BEGIN TRY
     SET @sql=N'
       INSERT dbo.TPSTSalDT SELECT src.* FROM dbo.TSDT'+@pos+N' src
        JOIN dbo.TSHD'+@pos+N' hd ON src.FTShdDocNo=hd.FTShdDocNo
-       JOIN dbo.TPSTLogInSub ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
-       WHERE ls.FTLogStatus=''2'' AND ls.FTLogStaPrc=''1'' AND ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
+       JOIN #ReadyShifts ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
+       WHERE ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
       INSERT dbo.TPSTSalRC SELECT src.* FROM dbo.TSRC'+@pos+N' src
        JOIN dbo.TSHD'+@pos+N' hd ON src.FTShdDocNo=hd.FTShdDocNo
-       JOIN dbo.TPSTLogInSub ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
-       WHERE ls.FTLogStatus=''2'' AND ls.FTLogStaPrc=''1'' AND ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
+       JOIN #ReadyShifts ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
+       WHERE ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
       INSERT dbo.TPSTSalPD SELECT src.* FROM dbo.TSPD'+@pos+N' src
        JOIN dbo.TSHD'+@pos+N' hd ON src.FTShdDocNo=hd.FTShdDocNo
-       JOIN dbo.TPSTLogInSub ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
-       WHERE ls.FTLogStatus=''2'' AND ls.FTLogStaPrc=''1'' AND ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
+       JOIN #ReadyShifts ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
+       WHERE ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
       INSERT dbo.TPSTSalHD SELECT hd.* FROM dbo.TSHD'+@pos+N' hd
-       JOIN dbo.TPSTLogInSub ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
-       WHERE ls.FTLogStatus=''2'' AND ls.FTLogStaPrc=''1'' AND ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
+       JOIN #ReadyShifts ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
+       WHERE ls.FTPosCode=@pos AND hd.FTShdStaDoc=''1'';
       INSERT dbo.TPSTVoidDT SELECT src.* FROM dbo.TSVT'+@pos+N' src
        JOIN dbo.TSHD'+@pos+N' hd ON src.FTShdDocNo=hd.FTShdDocNo
-       JOIN dbo.TPSTLogInSub ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
-       WHERE ls.FTLogStatus=''2'' AND ls.FTLogStaPrc=''1'' AND ls.FTPosCode=@pos;
-      UPDATE dbo.TPSTLogIn SET FTLogStaPrc=''2'',FDDateUpd=@Day,FTTimeUpd=@time,FTWhoUpd=@Operator
-       WHERE FTLogStatus=''2'' AND FTLogStaPrc=''1'' AND FTPosCode=@pos;
-      UPDATE dbo.TPSTLogInSub SET FTLogStaPrc=''2'',FDDateUpd=@Day,FTTimeUpd=@time,FTWhoUpd=@Operator
-       WHERE FTLogStatus=''2'' AND FTLogStaPrc=''1'' AND FTPosCode=@pos;
-      DELETE src FROM dbo.TSDT'+@pos+N' src JOIN dbo.TPSTSalDT org ON src.FTShdDocNo=org.FTShdDocNo;
-      DELETE src FROM dbo.TSRC'+@pos+N' src JOIN dbo.TPSTSalRC org ON src.FTShdDocNo=org.FTShdDocNo;
-      DELETE src FROM dbo.TSPD'+@pos+N' src JOIN dbo.TPSTSalPD org ON src.FTShdDocNo=org.FTShdDocNo;
-      DELETE src FROM dbo.TSHD'+@pos+N' src JOIN dbo.TPSTSalHD org ON src.FTShdDocNo=org.FTShdDocNo;
-      DELETE src FROM dbo.TSVT'+@pos+N' src JOIN dbo.TPSTVoidDT org ON src.FTShdDocNo=org.FTShdDocNo;';
+       JOIN #ReadyShifts ls ON hd.FTPosCode=ls.FTPosCode AND hd.FTLogCode=ls.FTLogCode
+       WHERE ls.FTPosCode=@pos;
+      UPDATE l SET FTLogStaPrc=''2'',FDDateUpd=@Day,FTTimeUpd=@time,FTWhoUpd=@Operator
+       FROM dbo.TPSTLogIn l JOIN #ReadyShifts s ON l.FTPosCode=s.FTPosCode AND l.FTLogCode=s.FTLogCode
+       WHERE l.FTLogStatus=''2'' AND l.FTLogStaPrc=''1'' AND l.FTPosCode=@pos;
+      UPDATE l SET FTLogStaPrc=''2'',FDDateUpd=@Day,FTTimeUpd=@time,FTWhoUpd=@Operator
+       FROM dbo.TPSTLogInSub l JOIN #ReadyShifts s ON l.FTPosCode=s.FTPosCode AND l.FTLogCode=s.FTLogCode
+       WHERE l.FTLogStatus=''2'' AND l.FTLogStaPrc=''1'' AND l.FTPosCode=@pos;
+      DELETE src FROM dbo.TSDT'+@pos+N' src JOIN dbo.TPSTSalDT org ON src.FTShdDocNo=org.FTShdDocNo
+       JOIN #ReadyRegisterBills r ON r.FTShdDocNo=src.FTShdDocNo AND r.FTPosCode=@pos;
+      DELETE src FROM dbo.TSRC'+@pos+N' src JOIN dbo.TPSTSalRC org ON src.FTShdDocNo=org.FTShdDocNo
+       JOIN #ReadyRegisterBills r ON r.FTShdDocNo=src.FTShdDocNo AND r.FTPosCode=@pos;
+      DELETE src FROM dbo.TSPD'+@pos+N' src JOIN dbo.TPSTSalPD org ON src.FTShdDocNo=org.FTShdDocNo
+       JOIN #ReadyRegisterBills r ON r.FTShdDocNo=src.FTShdDocNo AND r.FTPosCode=@pos;
+      DELETE src FROM dbo.TSHD'+@pos+N' src JOIN dbo.TPSTSalHD org ON src.FTShdDocNo=org.FTShdDocNo
+       JOIN #ReadyRegisterBills r ON r.FTShdDocNo=src.FTShdDocNo AND r.FTPosCode=@pos;
+      DELETE src FROM dbo.TSVT'+@pos+N' src JOIN dbo.TPSTVoidDT org ON src.FTShdDocNo=org.FTShdDocNo
+       JOIN #ReadyRegisterBills r ON r.FTShdDocNo=src.FTShdDocNo AND r.FTPosCode=@pos;';
     EXEC sys.sp_executesql @sql, N'@pos varchar(3), @Day datetime, @time varchar(10), @Operator varchar(100)',
       @pos=@pos,@Day=@Day,@time=@time,@Operator=@Operator;
     SET @pos=CASE @pos WHEN '001' THEN '002' ELSE NULL END;
@@ -237,7 +255,8 @@ BEGIN TRY
   COMMIT TRANSACTION;
   SELECT (SELECT COUNT(*) FROM #Bills) AS BillCount,
          (SELECT COUNT(*) FROM #ActualCards) AS CardCount,
-         (SELECT COUNT(*) FROM #ExpectedWarehouse) AS WarehouseCodes;
+         (SELECT COUNT(*) FROM #ExpectedWarehouse) AS WarehouseCodes,
+         @skipped AS SkippedRegisterBills;
 END TRY
 BEGIN CATCH
   IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
