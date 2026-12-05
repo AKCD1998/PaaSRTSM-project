@@ -286,6 +286,9 @@ function loadConfig(env = process.env) {
     hourlyStockEvidenceMaxSlotDelaySeconds: /^\d+$/.test(String(env.HOURLY_STOCK_EVIDENCE_MAX_SLOT_DELAY_SECONDS || ""))
       ? Number(env.HOURLY_STOCK_EVIDENCE_MAX_SLOT_DELAY_SECONDS) : null,
     syncV2AllowedDatasets: parseCsvSet(env.SYNC_V2_ALLOWED_DATASETS || "", { lowercase: true }),
+    stockCount001RetailUploadKey: env.STOCK_COUNT_001_RETAIL_UPLOAD_KEY || "",
+    stockCount001JobSubmitKey: env.STOCK_COUNT_001_JOB_SUBMIT_KEY || "",
+    stockCount001JobReceiverKey: env.STOCK_COUNT_001_JOB_RECEIVER_KEY || "",
     stockCount004RetailUploadKey: env.STOCK_COUNT_004_RETAIL_UPLOAD_KEY || "",
     stockCount004JobSubmitKey: env.STOCK_COUNT_004_JOB_SUBMIT_KEY || "",
     stockCount004JobReceiverKey: env.STOCK_COUNT_004_JOB_RECEIVER_KEY || "",

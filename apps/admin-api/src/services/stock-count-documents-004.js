@@ -9,7 +9,7 @@ const fontkit = require("@pdf-lib/fontkit");
 
 const categories = { common: "สามัญ", normal: "ปกติ", pharmacy: "เภสัช" };
 const headers = ["ลำดับ", "รหัส", "ชื่อสินค้า", "BARCODE", "หน่วย", "จำนวน", "ประเภท", "รวมนับช่องนี้", "นับ 1", "นับ 2", "นับ 3"];
-const title = (category, id) => "สาขา 004 คลัง 001 Retail | " + category + " | ธันวาคม 2569 | รอบ " + id;
+const title = (category, id, branch = "004") => "สาขา " + branch + " คลัง 001 Retail | " + category + " | ธันวาคม 2569 | รอบ " + id;
 const compareThai = new Intl.Collator("th", { numeric: true });
 const thaiFirst = text => /^[\u0e00-\u0e7f]/u.test(text) ? 0 : 1;
 const sortName = row => row.name.replace(/^(สามัญ|ปกติ|เภสัช)\s+/u, "").trim();
@@ -37,7 +37,7 @@ function formatWorkbook(snapshot, onlyLabel) {
   workbook.Workbook = { Names: [] };
   for (const [i, label] of labels.entries()) {
     const rows = rowsFor(snapshot, label);
-    const sheet = XLSX.utils.aoa_to_sheet([[title(label, snapshot.sync_run_id)], headers, ...rows]);
+    const sheet = XLSX.utils.aoa_to_sheet([[title(label, snapshot.sync_run_id, snapshot.branch_code)], headers, ...rows]);
     sheet["!merges"] = [XLSX.utils.decode_range("A1:K1")];
     sheet["!cols"] = columns.map(column => ({ wpx: Math.floor(column * 1.30) }));
     XLSX.utils.book_append_sheet(workbook, sheet, label);
@@ -125,7 +125,7 @@ async function formatPdf(snapshot, label) {
     const page = pdf.addPage(PageSizes.A4);
     const top = pageHeight - 25;
     page.drawRectangle({ x: x0, y: top - 23, width, height: 23, color: pale, borderColor: black, borderWidth: 0.45 });
-    page.drawText(title(label, snapshot.sync_run_id), { x: x0 + 5, y: top - 16, size: 14, font, color: black });
+    page.drawText(title(label, snapshot.sync_run_id, snapshot.branch_code), { x: x0 + 5, y: top - 16, size: 14, font, color: black });
     const pageRows = [headers, ...workbookRows.slice(i * rowsPerPage, (i + 1) * rowsPerPage)];
     pageRows.forEach((row, index) => {
       let x = x0;
