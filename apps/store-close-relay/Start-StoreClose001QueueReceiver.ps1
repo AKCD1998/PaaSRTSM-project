@@ -38,7 +38,8 @@ try {
         Calendar='Gregorian'; RegisterTables=@('TSHD001','TSHD002'); Operator=$profile.operator
         StateDirectory=(Join-Path $install 'receipts')
     }
-    if (!$PreviewOnly) { $arguments.EnableApply = $true }
+    if ($PreviewOnly) { $arguments.CompactPreview = $true }
+    else { $arguments.EnableApply = $true }
     $result = @(& (Join-Path $PSScriptRoot 'Receive-StoreClose004Preview.ps1') @arguments)
     $status.status = 'polled'
     if ($result.Count) {

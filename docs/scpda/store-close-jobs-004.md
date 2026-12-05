@@ -55,3 +55,29 @@
 - สินค้าที่เป็นส่วนประกอบแต่ขายเดี่ยว สถานะชุด 2 ลงสต๊อกตามรหัสสต๊อกของรายการนั้นเอง ตัวชุดสถานะ 3 ใช้ APdtSet ของสาขา ค่า 2 ลงส่วนประกอบตามจำนวนต่อชุด และลงรหัสของตัวชุดด้วยเมื่อรหัสนั้นเปิดควบคุมสต๊อก ค่า 1 ตัดจากบรรทัดขายเท่านั้น ส่วนประกอบที่จ่ายจากเอกสารแยกมีรอบของตนเอง หลักฐานสาขา 004 วันที่ 27 พ.ย. พบชุดที่ตัวแม่ปิดควบคุมสต๊อก มี Stock Card เฉพาะ 3 ส่วนประกอบ ค่า APdtSet ที่อ่านจากระบบจริงคือ 004/005 เท่ากับ 2 และ 001 เท่ากับ 1
 - ใบเสร็จย่อประเภท 3 ใช้เลขบิลเดิมอ้างอิง เก็บรหัสลูกค้าและชื่อ/ที่อยู่จากทะเบียนลูกค้าบนหัวบิล ใช้ ACstDef เมื่อหัวบิลยังไม่มีรหัส หลักฐาน 004 ช่วง 20 พ.ย.–4 ธ.ค. พบใบย่อขายที่ประมวลผลแล้ว 1,673 ใบ และใบคืน 8 ใบที่ชื่อ/ที่อยู่ตรงกับทะเบียนและอ้างเลขเดิม ใบกำกับแยกประเภท 2 ที่พบมีเลขอ้างอิงอีกเลขและข้อมูลลูกค้าตรงกันใน TACTVatHD ให้ตรวจแยกก่อน Apply หากใบมีข้อมูลลูกค้าที่จับคู่ทะเบียนไม่ได้หรือมีเอกสารภาษีแยก
 - หลักฐานกฎการตัดสต๊อกมาจาก Ada Source_SQL ของ STP_DOCxTPSTSalDT1Day, STP_DOCxTPSTSalDT9Day, STP_DOCxTACTVatDT1 และ STP_DOCxTACTVatDT9 ที่ SHA-256 ตรงกันทั้งสามสาขา เทียบกับหัวบิล บรรทัด และ Stock Card ที่ลงแล้ว ผล Apply คืนเลขใบ ยอดเอกสาร และจำนวน Stock Card ต่อใบ ช่องยอดรวมของใบคืนอิงเครื่องหมายจากหัวบิล Ada
+
+### Branch 001 immediate requests
+
+On SC_001, register \SCStoreClose001QueueReceiver as SYSTEM, with a one-minute repeat and
+IgnoreNew. Install the receiver and its pinned SQL in the private queue-receiver folder under
+C:\ProgramData\SCRelayWizard\001. The launcher reads the existing machine-bound 001 profile and key.
+It shares the protected receipts directory and relay mutex. The separate \SCRelayWizard-001 task
+remains at 21:10 and uses Invoke-StoreClose001Nightly.ps1 as its installed
+Invoke-NightlyStoreRelay.ps1 action. The 21:10 task submits or looks up the business-day job and
+coordinates Morning. The receiver alone claims Store Close jobs. When it delivers a successful
+manual Apply before the scheduled start, it lets the same coordinator write the same date state and
+start Morning once.
+
+Submit Preview at /api/store-close-jobs-001 using branch 001 and the Thai business date. Use the
+returned job ID for all calls. Preview exposes ready and review counts, register uploads and their
+reason counts, and the open POS count even if no bill belongs to an open shift. An explicit confirmed
+Apply can be queued while shifts are open. HTTP 202 with waitingFor=shifts_open or
+waitingFor=register_uploads_pending means queued on the same job. The receiver will only claim that
+Apply after its local Ada verification shows all POS shifts closed, no register upload pending and a
+clear central buffer. The processor checks the live state again, including the shift guard inside
+the write transaction. A leased or completed Apply retains its identity on duplicate submission.
+
+After completed, use the Morning result from the coordinator's state to prepare the Retail snapshot
+with reuseSyncRunId. This reuses the completed Full Sync when the nightly and explicit requests refer
+to the same Store Close rather than starting another. Compare the exported files to that snapshot.
+

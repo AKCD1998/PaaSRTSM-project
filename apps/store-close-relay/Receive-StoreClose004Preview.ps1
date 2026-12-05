@@ -10,6 +10,7 @@ param(
     [ValidatePattern('^TSHD[0-9]{3}$')][string[]]$RegisterTables,
     [datetime]$BusinessDate = [datetime]::Today,
     [switch]$EnableApply,
+    [switch]$CompactPreview,
     [switch]$RequireClosedShifts,
     [ValidatePattern('^[A-Za-z0-9_.-]{1,20}$')][string]$Operator,
     [string]$StateDirectory = (Join-Path $PSScriptRoot 'state')
@@ -22,6 +23,9 @@ $machine = if ($Branch -eq '001') { 'SC_001' } else { 'SERVER004' }
 if ([Environment]::MachineName -ine $machine) { throw "Run this script locally on $machine." }
 if ($Branch -eq '001' -and $EnableApply -and !$RequireClosedShifts) {
     throw 'Branch 001 Apply requires all POS shifts to be closed.'
+}
+if ($CompactPreview -and ($Branch -cne '001' -or $EnableApply)) {
+    throw 'Compact receipts are only supported during the branch 001 read-only rollout.'
 }
 if ($Mode -ne 'Identity' -and (!$ExpectedSqlServer -or !$WarehouseCode -or !$Calendar -or !$RegisterTables)) {
     throw 'Pin the verified SQL server, warehouse, date calendar and register tables before Preview.'
@@ -173,7 +177,12 @@ $send = {
 
 function Send-004Receipt([guid]$JobId, $Body, [string]$PendingPath) {
     try {
-        $sent = & $send ('/{0}/complete' -f $JobId) $Body
+        $outbound = $Body
+        if ($CompactPreview -and $Body.phase -ceq 'preview') {
+            $outbound = ($Body | ConvertTo-Json -Depth 8 -Compress) | ConvertFrom-Json
+            $outbound.receipt.PSObject.Properties.Remove('billScope')
+        }
+        $sent = & $send ('/{0}/complete' -f $JobId) $outbound
     } catch {
         $response = $_.Exception.Response
         if ($Body.phase -cne 'preview' -or $null -eq $response -or [int]$response.StatusCode -ne 409) { throw }
