@@ -85,8 +85,9 @@ test("001 isolates the queue and waits for every shift even when no register bil
     await claim(true).expect(204);
     await finish(firstApply, { status: "blocked", reason: "shifts_open" }).expect(200);
     await recheck().expect(200);
-    await finish((await claim(false).expect(200)).body, preview).expect(200);
-    await authorize().expect(200);
+    await finish((await claim(false).expect(200)).body, { ...preview, registerBillsAwaitingUpload: 2 }).expect(200);
+    const { body: authorized } = await authorize().expect(200);
+    assert.equal(authorized.waitingFor, undefined);
     const finalApply = (await claim(true).expect(200)).body;
     await finish(finalApply, { ...completeReceipt, registerBillsSkipped: 1 }).expect(422);
     assert.deepEqual((await finish(finalApply, completeReceipt).expect(200)).body.result, completeReceipt);

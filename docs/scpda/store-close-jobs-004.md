@@ -73,11 +73,10 @@ returned job ID for all calls. Preview exposes ready and review counts, register
 reason counts, and the open POS count even if no bill belongs to an open shift. An explicit confirmed
 Apply can be queued while shifts are open. HTTP 202 with waitingFor=shifts_open or
 waitingFor=register_uploads_pending means queued on the same job. The receiver will only claim that
-Apply after its local Ada verification shows all POS shifts closed, no register upload pending and a
-clear central buffer. The processor checks the live state again, including the shift guard inside
+Apply after its local Ada verification shows all POS shifts closed, no unready register uploads and a
+clear central buffer. The verified Ada processor imports closed register uploads that are ready. The processor checks the live state again, including the shift guard inside
 the write transaction. A leased or completed Apply retains its identity on duplicate submission.
 
 After completed, use the Morning result from the coordinator's state to prepare the Retail snapshot
 with reuseSyncRunId. This reuses the completed Full Sync when the nightly and explicit requests refer
 to the same Store Close rather than starting another. Compare the exported files to that snapshot.
-

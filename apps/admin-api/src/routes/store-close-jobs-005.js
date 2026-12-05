@@ -28,7 +28,7 @@ function publicJob(row, branchCode) {
   let waitingFor;
   if (branchCode === "001" && row.phase === "apply" && row.status === "queued") {
     if (row.preview_receipt?.openRegisterCount > 0) waitingFor = "shifts_open";
-    else if (row.preview_receipt?.registerBillsAwaitingUpload > 0) waitingFor = "register_uploads_pending";
+    else if (row.preview_receipt?.registerBillsNotReady > 0) waitingFor = "register_uploads_pending";
   }
   return {
     ...(waitingFor ? { waitingFor } : {}),
