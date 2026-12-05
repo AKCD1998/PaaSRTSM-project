@@ -48,7 +48,7 @@ const { createBranchStockRouter } = require("./routes/branch-stock");
 const { createStockCountUploadRouter, createStockCountReadRouter } = require("./routes/stock-count-snapshots");
 const { createStockCount004Router } = require("./routes/stock-count-jobs-004");
 const { createStockCountJobsRouter } = require("./routes/stock-count-jobs");
-const { createStoreClose005Router, createStoreClose004Router } = require("./routes/store-close-jobs-005");
+const { createStoreClose005Router, createStoreClose004Router, createStoreClose001Router } = require("./routes/store-close-jobs-005");
 const { automationReadGate, createReadKeyManagement, discovery } = require("./auth/automation-read");
 const { createShopee004StockExceptionsRouter } = require("./routes/shopee004-stock-exceptions");
 const { createHourlyStockEvidenceRouter } = require("./routes/hourly-stock-evidence");
@@ -204,6 +204,7 @@ function createApp(overrides = {}) {
     db, uploadKey: config.stockCount004RetailUploadKey, branchCode: "004", machine: "SERVER004",
   }));
   app.use("/api/stock-count-jobs", createStockCountJobsRouter({ config, db }));
+  app.use("/api/store-close-jobs-001", createStoreClose001Router({ config, db }));
   app.use("/api/store-close-jobs-004", createStoreClose004Router({ config, db }));
   app.use("/api/store-close-jobs", createStoreClose005Router({ config, db }));
   app.use("/api/sync/stock-count-snapshots", createStockCountUploadRouter({
