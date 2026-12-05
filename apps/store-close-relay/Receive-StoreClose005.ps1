@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+Import-Module (Join-Path $PSScriptRoot 'StoreCloseParitySql.psm1') -ErrorAction Stop
 if ([Environment]::MachineName -ine 'POSSRV') { throw 'Requires the verified POSSRV branch 005 host.' }
 $dedicatedKey = [string]$env:STORE_CLOSE_005_RECEIVER_KEY
 $queueKey = if ($dedicatedKey) { $dedicatedKey } else { [string]$env:STOCK_COUNT_005_JOB_RECEIVER_KEY }
@@ -45,8 +46,10 @@ function Get-AdaPreview([datetime]$BusinessDate) {
     $connection = Get-AdaConnection
     try {
         $command = $connection.CreateCommand()
-        $command.CommandText = @'
+        $query = @'
+SET NOCOUNT ON;
 SET LOCK_TIMEOUT 2000;
+DECLARE @branch varchar(3); SET @branch='005';
 WITH registerBills AS (
     SELECT FTBchCode,FDShdDocDate,FTPosCode,FTLogCode,FTShdDocNo,FTShdDocType,FTShdStaPaid,FTShdStaDoc FROM dbo.TSHD001
     UNION ALL
@@ -77,14 +80,18 @@ SELECT COUNT(*) AS ActiveDocuments,
 FROM dbo.TPSTSalHD
 WHERE FTBchCode='005' AND FTShdDocType IN ('1','9') AND FTShdStaDoc='1'
   AND FDShdDocDate>=@Day AND FDShdDocDate<DATEADD(day,1,@Day);
+
+/* BILL SCOPE */
+SELECT DISTINCT DocNo,DocType,Reason FROM #RelayAssessment ORDER BY DocNo,DocType;
 '@
+        $command.CommandText = Add-StoreCloseBillScope $query
         $command.Parameters.Add('@Day', [Data.SqlDbType]::DateTime).Value = $BusinessDate.Date
         $reader = $command.ExecuteReader()
         try {
             if (!$reader.Read()) { throw 'No Ada preview data returned.' }
             $active = [int]$reader['ActiveDocuments']
             $marked = [int]$reader['MarkedDocuments']
-            return @{
+            $receipt = @{
                 status = 'previewed'; processorConfigured = (Test-ProcessorConfigured)
                 activeDocuments = $active; markedDocuments = $marked
                 unmarkedDocuments = $active - $marked; bufferedDocuments = [int]$reader['BufferedDocuments']
@@ -92,6 +99,11 @@ WHERE FTBchCode='005' AND FTShdDocType IN ('1','9') AND FTShdStaDoc='1'
                 registerBillsNotReady = [int]$reader['RegisterBillsNotReady']
                 registerBillsOpenShift = [int]$reader['RegisterBillsOpenShift']
             }
+            if (!$reader.NextResult()) { throw 'Ada bill assessment did not return a document list.' }
+            $details = [Data.DataTable]::new()
+            $details.Load($reader)
+            $receipt.billScope = Read-StoreCloseBillScope $details.Rows
+            return $receipt
         } finally { $reader.Dispose() }
     } finally { $connection.Dispose() }
 }
@@ -101,6 +113,10 @@ function Invoke-VerifiedAdaProcessor([datetime]$BusinessDate) {
     $preview = Get-AdaPreview $BusinessDate
     if ($preview.registerBillsNotReady -ne $preview.registerBillsOpenShift -or $preview.bufferedDocuments -gt 0) {
         return @{ status = 'blocked'; reason = 'register_uploads_not_ready' }
+    }
+
+    if ($preview.billScope.review.Count) {
+        return @{ status = 'blocked'; reason = 'documents_need_review'; billScope = $preview.billScope }
     }
 
     $connection = Get-AdaConnection
@@ -161,6 +177,7 @@ WHERE database_name=N'AdaAcc' AND type='D'
             evidence = $result.evidence
             counts = @{ bills = $result.counts.Bills; cardRows = $result.counts.Cards; warehouseSkus = $result.counts.WarehouseCodes }
             registerBillsSkipped = $result.counts.SkippedRegisterBills
+            postedDocuments = $result.postedDocuments
         }
     } finally { $connection.Dispose() }
 }
