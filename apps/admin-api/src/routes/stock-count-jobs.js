@@ -205,4 +205,4 @@ function createStockCountJobsRouter({ config, db }) {
   return router;
 }
 
-module.exports = { createStockCountJobsRouter };
+module.exports = { createStockCountJobsRouter, xlsxType, qtyPattern, headers };
