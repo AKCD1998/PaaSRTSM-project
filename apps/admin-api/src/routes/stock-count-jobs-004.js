@@ -6,17 +6,16 @@ const { createHash, randomUUID, timingSafeEqual } = require("node:crypto");
 const { xlsxType, qtyPattern, headers } = require("./stock-count-jobs");
 const { categories, title, formatWorkbook, formatPdf } = require("../services/stock-count-documents-004");
 
-const scope = { branch: "004", warehouse: "001", event: "2026-12" };
+const makeScope = branch => ({ branch, warehouse: "001", event: "2026-12" });
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 const runPattern = /^[1-9][0-9]{0,17}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const digest = /^[a-f0-9]{64}$/;
-const table = "ingest.stock_count_jobs_004";
 const fields = "job_id, source_sha256, payload, phase, status, lease_id, lease_until, preview_receipt, save_receipt, updated_at";
 const wrap = handler => (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
 const rowKey = (sku, barcode) => JSON.stringify([sku, barcode]);
 
-function publicJob(row) {
+function publicJob(row, scope) {
   const status = row.phase === "apply" && row.status === "leased" && Date.parse(row.lease_until) <= Date.now()
     ? "needs_review" : row.status;
   return {
@@ -27,7 +26,7 @@ function publicJob(row) {
   };
 }
 
-function parseReviewed004(buffer, snapshot, pilot, sourceSha256, jobId) {
+function parseReviewed(buffer, snapshot, pilot, sourceSha256, jobId, scope) {
   const workbook = XLSX.read(buffer, { type: "buffer", cellFormula: true });
   const frozen = new Map(snapshot.rows.filter(row => row.reviewReasons.length === 0)
     .map(row => [rowKey(row.productCode, row.barcode), row]));
@@ -38,7 +37,7 @@ function parseReviewed004(buffer, snapshot, pilot, sourceSha256, jobId) {
   for (const [category, label] of Object.entries(categories)) {
     const sheet = workbook.Sheets[label];
     if (!sheet) continue;
-    const expected = title(label, snapshot.sync_run_id) + (pilot ? " | [TEST]" : "");
+    const expected = title(label, snapshot.sync_run_id, scope.branch) + (pilot ? " | [TEST]" : "");
     if (sheet.A1?.v !== expected || sheet.A1.f ||
         Object.entries(headers).some(([column, value]) => sheet[column + "2"]?.v !== value)) {
       throw new Error("Workbook header or snapshot does not match " + label);
@@ -77,7 +76,7 @@ function parseReviewed004(buffer, snapshot, pilot, sourceSha256, jobId) {
   return { kind: "count", version: 1, jobId, ...scope, syncRunId: snapshot.sync_run_id, pilot, heldCount, files };
 }
 
-function verifyCountReceipt(job, phase, receipt) {
+function verifyCountReceipt(job, phase, receipt, scope) {
   const p = job.payload;
   if (receipt?.jobId !== p.jobId || receipt.branch !== scope.branch || receipt.warehouse !== scope.warehouse ||
       receipt.event !== scope.event || receipt.mode !== (phase === "apply" ? "Apply" : "Preview") ||
@@ -93,25 +92,23 @@ function verifyCountReceipt(job, phase, receipt) {
   })) return null;
   if (phase === "preview") return receipt.status === "previewed" && !receipt.documents.length ? "previewed" : null;
   if (!["saved", "replayed"].includes(receipt.status) || receipt.documents.length !== p.files.length) return null;
+  const documentNumber = new RegExp("^IU" + scope.branch + "26-[0-9]{6}$");
   return p.files.every(file => receipt.documents.some(doc =>
     doc.category === file.category && ["SAVED", "REPLAYED"].includes(doc.result) &&
     doc.branch === scope.branch && doc.warehouse === scope.warehouse &&
-    doc.rows === file.records.length && doc.approved === 0 && /^IU00426-[0-9]{6}$/.test(doc.documentNumber)
+    doc.rows === file.records.length && doc.approved === 0 && typeof doc.documentNumber === "string" && documentNumber.test(doc.documentNumber)
   )) ? "saved" : null;
 }
 
-function createStockCount004Router({ db, config }) {
+function createStockCountBranchRouter({ db, scope, table, submitKey, receiverKey, otherKeys }) {
   const router = express.Router();
-  const submitKey = config.stockCount004JobSubmitKey;
-  const receiverKey = config.stockCount004JobReceiverKey;
-  const otherKeys = [config.stockCount005JobSubmitKey, config.stockCount005JobReceiverKey,
-    config.stockCount005RetailUploadKey, config.stockCount004RetailUploadKey];
+  const displayJob = row => publicJob(row, scope);
   const enabled = submitKey?.length >= 32 && receiverKey?.length >= 32 && submitKey !== receiverKey &&
     !otherKeys.includes(submitKey) && !otherKeys.includes(receiverKey);
   function auth(key) {
     return (req, res, next) => {
       res.set("Cache-Control", "private, no-store");
-      if (!enabled) return res.status(503).json({ error: "Stock count 004 jobs are not configured" });
+      if (!enabled) return res.status(503).json({ error: "Stock count " + scope.branch + " jobs are not configured" });
       const supplied = req.get("X-Stock-Count-Job-Key");
       if (!supplied || !timingSafeEqual(Buffer.from(sha256(supplied)), Buffer.from(sha256(key)))) {
         return res.status(401).json({ error: "Invalid stock count job credentials" });
@@ -126,8 +123,8 @@ function createStockCount004Router({ db, config }) {
   const getJob = async id => (await db.query(select + " WHERE job_id=$1", [id])).rows[0];
   const getSnapshot = async id => (await db.query(
     "SELECT sync_run_id::text,branch_code,warehouse_code,count_month,captured_at,summary,rows " +
-    "FROM ingest.stock_count_snapshots WHERE sync_run_id=$1 AND branch_code='004' AND warehouse_code='001' AND count_month=$2",
-    [id, scope.event],
+    "FROM ingest.stock_count_snapshots WHERE sync_run_id=$1 AND branch_code=$3 AND warehouse_code='001' AND count_month=$2",
+    [id, scope.event, scope.branch],
   )).rows[0];
   async function enqueue(res, payload, fileHash) {
     const result = await db.query(
@@ -135,13 +132,13 @@ function createStockCount004Router({ db, config }) {
       "ON CONFLICT (source_sha256) DO NOTHING RETURNING " + fields,
       [payload.jobId, fileHash, JSON.stringify(payload)],
     );
-    if (result.rowCount) return res.status(201).json(publicJob(result.rows[0]));
+    if (result.rowCount) return res.status(201).json(displayJob(result.rows[0]));
     const previous = (await db.query(select + " WHERE source_sha256=$1", [fileHash])).rows[0];
     if (previous.payload.pilot !== payload.pilot || previous.payload.syncRunId !== payload.syncRunId ||
         previous.payload.reuseSyncRunId !== payload.reuseSyncRunId) {
       return res.status(409).json({ error: "Workbook already submitted against a different run or purpose" });
     }
-    return res.json(publicJob(previous));
+    return res.json(displayJob(previous));
   }
 
   router.param("id", (req, res, next, id) => uuid.test(id) ? next() : res.status(400).json({ error: "Invalid job ID" }));
@@ -151,7 +148,7 @@ function createStockCount004Router({ db, config }) {
     if (!snapshot) return res.sendStatus(404);
     const category = req.query.category;
     if (category !== undefined && !Object.hasOwn(categories, category)) return res.sendStatus(400);
-    const filename = "stock-count-004-" + req.params.runId + (category ? "-" + category : "");
+    const filename = "stock-count-" + scope.branch + "-" + req.params.runId + (category ? "-" + category : "");
     if (req.query.format === "xlsx") {
       return res.attachment(filename + ".xlsx").type(xlsxType).send(formatWorkbook(snapshot, categories[category]));
     }
@@ -167,7 +164,7 @@ function createStockCount004Router({ db, config }) {
       return res.status(400).json({ error: "Request ID or sync run is invalid" });
     }
     return enqueue(res, { kind: "prepare", jobId: randomUUID(), ...scope, reuseSyncRunId },
-      sha256("prepare:004/001/2026-12:" + requestId.toLowerCase()));
+      sha256("prepare:" + scope.branch + "/" + scope.warehouse + "/" + scope.event + ":" + requestId.toLowerCase()));
   }));
   router.post("/", submit, express.raw({ type: xlsxType, limit: "8mb" }), wrap(async (req, res) => {
     if (!Buffer.isBuffer(req.body)) return res.sendStatus(415);
@@ -179,13 +176,13 @@ function createStockCount004Router({ db, config }) {
     if (!snapshot) return res.sendStatus(404);
     const fileHash = sha256(req.body);
     let payload;
-    try { payload = parseReviewed004(req.body, snapshot, req.query.pilot === "1", fileHash, randomUUID()); }
+    try { payload = parseReviewed(req.body, snapshot, req.query.pilot === "1", fileHash, randomUUID(), scope); }
     catch (error) { return res.status(422).json({ error: error.message }); }
     return enqueue(res, payload, fileHash);
   }));
   router.get("/:id", submit, wrap(async (req, res) => {
     const job = await getJob(req.params.id);
-    return job ? res.json(publicJob(job)) : res.sendStatus(404);
+    return job ? res.json(displayJob(job)) : res.sendStatus(404);
   }));
   router.post("/:id/authorize-save", submit, read, wrap(async (req, res) => {
     const { confirmUnapproved, sourceSha256 } = req.body ?? {};
@@ -195,10 +192,10 @@ function createStockCount004Router({ db, config }) {
       "WHERE job_id=$1 AND source_sha256=$2 AND payload->>'kind'='count' AND phase='preview' AND status='previewed' RETURNING " + fields,
       [req.params.id, sourceSha256],
     );
-    if (result.rowCount) return res.json(publicJob(result.rows[0]));
+    if (result.rowCount) return res.json(displayJob(result.rows[0]));
     const previous = await getJob(req.params.id);
-    if (previous?.phase === "apply" && previous.source_sha256 === sourceSha256) return res.json(publicJob(previous));
-    return res.status(409).json({ error: "The same 004 workbook must pass Preview before save" });
+    if (previous?.phase === "apply" && previous.source_sha256 === sourceSha256) return res.json(displayJob(previous));
+    return res.status(409).json({ error: "The same " + scope.branch + " workbook must pass Preview before save" });
   }));
   router.post("/claim", receive, read, wrap(async (req, res) => {
     const result = await db.query(
@@ -225,9 +222,9 @@ function createStockCount004Router({ db, config }) {
       if (receipt.status === "snapshot_ready" && snapshot) outcome = "previewed";
       else if (receipt.status === "blocked") outcome = "blocked";
     } else {
-      outcome = verifyCountReceipt(job, phase, receipt);
+      outcome = verifyCountReceipt(job, phase, receipt, scope);
     }
-    if (!outcome) return res.status(422).json({ error: "004 receiver receipt does not match the job" });
+    if (!outcome) return res.status(422).json({ error: scope.branch + " receiver receipt does not match the job" });
     const result = await db.query(
       "UPDATE " + table + " SET status=$4," +
       "preview_receipt=CASE WHEN $3='preview' THEN $5::jsonb ELSE preview_receipt END," +
@@ -235,14 +232,37 @@ function createStockCount004Router({ db, config }) {
       "WHERE job_id=$1 AND lease_id=$2 AND phase=$3 AND status='leased' RETURNING " + fields,
       [job.job_id, leaseId, phase, outcome, JSON.stringify(receipt)],
     );
-    if (result.rowCount) return res.json(publicJob(result.rows[0]));
+    if (result.rowCount) return res.json(displayJob(result.rows[0]));
     const same = await db.query("SELECT 1 FROM " + table + " WHERE job_id=$1 AND lease_id=$2 AND phase=$3 AND " +
       "(CASE WHEN $3='preview' THEN preview_receipt ELSE save_receipt END)=$4::jsonb",
     [job.job_id, leaseId, phase, JSON.stringify(receipt)]);
     if (!same.rowCount) return res.sendStatus(409);
-    return res.json(publicJob(await getJob(job.job_id)));
+    return res.json(displayJob(await getJob(job.job_id)));
   }));
   return router;
 }
 
-module.exports = { createStockCount004Router, parseReviewed004, formatWorkbook };
+function createStockCount004Router({ db, config }) {
+  return createStockCountBranchRouter({
+    db, scope: makeScope("004"), table: "ingest.stock_count_jobs_004",
+    submitKey: config.stockCount004JobSubmitKey, receiverKey: config.stockCount004JobReceiverKey,
+    otherKeys: [config.stockCount005JobSubmitKey, config.stockCount005JobReceiverKey,
+      config.stockCount005RetailUploadKey, config.stockCount004RetailUploadKey],
+  });
+}
+
+function createStockCount001Router({ db, config }) {
+  return createStockCountBranchRouter({
+    db, scope: makeScope("001"), table: "ingest.stock_count_jobs_001",
+    submitKey: config.stockCount001JobSubmitKey, receiverKey: config.stockCount001JobReceiverKey,
+    otherKeys: [config.stockCount001RetailUploadKey, config.stockCount004JobSubmitKey, config.stockCount004JobReceiverKey,
+      config.stockCount004RetailUploadKey, config.stockCount005JobSubmitKey, config.stockCount005JobReceiverKey,
+      config.stockCount005RetailUploadKey, config.storeClose001SubmitKey, config.storeClose001ReceiverKey,
+      config.storeClose004SubmitKey, config.storeClose004ReceiverKey, config.storeClose005SubmitKey, config.storeClose005ReceiverKey],
+  });
+}
+
+const parseReviewed004 = (buffer, snapshot, pilot, sourceSha256, jobId) =>
+  parseReviewed(buffer, snapshot, pilot, sourceSha256, jobId, makeScope("004"));
+
+module.exports = { createStockCount001Router, createStockCount004Router, parseReviewed004, formatWorkbook };
