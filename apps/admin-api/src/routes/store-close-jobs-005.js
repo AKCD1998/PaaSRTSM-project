@@ -25,7 +25,13 @@ function matchesKey(actual, expected) {
 
 function publicJob(row, branchCode) {
   const expiredApply = row.phase === "apply" && row.status === "leased" && new Date(row.lease_until).getTime() <= Date.now();
+  let waitingFor;
+  if (branchCode === "001" && row.phase === "apply" && row.status === "queued") {
+    if (row.preview_receipt?.openRegisterCount > 0) waitingFor = "shifts_open";
+    else if (row.preview_receipt?.registerBillsAwaitingUpload > 0) waitingFor = "register_uploads_pending";
+  }
   return {
+    ...(waitingFor ? { waitingFor } : {}),
     jobId: row.job_id, branchCode, businessDate: row.business_date,
     phase: row.phase, status: expiredApply ? "needs_review" : row.status,
     preview: row.preview_receipt, result: row.apply_receipt, priorApplyReceipts: row.prior_apply_receipts, updatedAt: row.updated_at,
@@ -85,6 +91,10 @@ function describeBillScope(billScope) {
   return billScope ? {
     billScope,
     billCounts: Object.fromEntries(Object.entries(billScope).map(([group, rows]) => [group, rows.length])),
+    waitingByReason: {
+      shift_open: billScope.waiting.filter(row => row.reason === "shift_open").length,
+      upload_pending: billScope.waiting.filter(row => row.reason === "upload_pending").length,
+    },
   } : {};
 }
 
@@ -230,16 +240,19 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
          AND preview_receipt->'processorConfigured'='true'::jsonb
          AND preview_receipt->'bufferedDocuments'='0'::jsonb
          AND COALESCE(jsonb_array_length(preview_receipt->'billScope'->'review'),0)=0
-         AND (NOT $2::boolean OR (preview_receipt->'openRegisterCount'='0'::jsonb
-           AND preview_receipt->'registerBillsOpenShift'='0'::jsonb))
-         AND (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
-           OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
-             AND ((preview_receipt->>'unmarkedDocuments')::numeric +
-                  (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))
+         AND (($2::boolean AND preview_receipt ? 'openRegisterCount') OR
+           (NOT $2::boolean AND
+             (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
+              OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
+                AND ((preview_receipt->>'unmarkedDocuments')::numeric +
+                     (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))))
          AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date RETURNING ${fields}`,
       [req.params.id, requireClosedShifts],
     );
-    if (queued.rowCount) return res.json(showJob(queued.rows[0]));
+    if (queued.rowCount) {
+      const job = showJob(queued.rows[0]);
+      return res.status(job.waitingFor ? 202 : 200).json(job);
+    }
     const existing = await db.query(
       `SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1 AND phase='apply'`, [req.params.id],
     );

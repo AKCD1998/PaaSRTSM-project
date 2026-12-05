@@ -216,7 +216,8 @@ try {
         if ($Branch -eq '001' -and $fresh.openRegisterCount -gt 0) {
             return @{ status = 'blocked'; reason = 'shifts_open' }
         }
-        if ($fresh.registerBillsNotReady -ne $fresh.registerBillsOpenShift -or $fresh.bufferedDocuments -gt 0) {
+        if ($fresh.registerBillsNotReady -ne $fresh.registerBillsOpenShift -or $fresh.bufferedDocuments -gt 0 -or
+            ($Branch -eq '001' -and $fresh.registerBillsAwaitingUpload -gt 0)) {
             return @{ status = 'blocked'; reason = 'register_uploads_not_ready' }
         }
         if ($fresh.billScope.review.Count) {
@@ -238,8 +239,23 @@ try {
             postedDocuments = $result.postedDocuments
         }
     }
+    $allowApply = $EnableApply.IsPresent
+    if ($Branch -eq '001' -and $allowApply) {
+        $today = [datetimeoffset]::UtcNow.ToOffset([timespan]::FromHours(7)).Date
+        $current = Read-Ada004 -Day $today
+        $allowApply = $current.openRegisterCount -eq 0 -and
+            $current.registerBillsAwaitingUpload -eq 0 -and $current.bufferedDocuments -eq 0
+        if (!$allowApply) {
+            $preflight = @{
+                status='waiting_for_registers'; branch='001'; businessDate=$today.ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
+                openRegisterCount=$current.openRegisterCount; uploadsPending=$current.registerBillsAwaitingUpload
+                bufferedDocuments=$current.bufferedDocuments
+            }
+            Write-Verbose ($preflight | ConvertTo-Json -Compress)
+        }
+    }
     Invoke-StoreClose004Poll -Branch $Branch -SendRequest $send -ReadPreview { param($day) Read-Ada004 -Day $day } `
-        -RunApply $apply -DeliverReceipt $deliver -AllowApply:$EnableApply.IsPresent | ConvertTo-Json -Depth 8 -Compress
+        -RunApply $apply -DeliverReceipt $deliver -AllowApply:$allowApply | ConvertTo-Json -Depth 8 -Compress
 } finally {
     if ($acquired) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
