@@ -21,7 +21,7 @@ if ($env:COMPUTERNAME -cne 'SERVER004') { throw 'Run only on SERVER004.' }
 function Save-Json([string]$Path, $Data) {
     $temporary = $Path + '.tmp'
     [IO.File]::WriteAllText($temporary, ($Data | ConvertTo-Json -Depth 15 -Compress), $utf8)
-    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, $null) }
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
     else { [IO.File]::Move($temporary, $Path) }
 }
 
