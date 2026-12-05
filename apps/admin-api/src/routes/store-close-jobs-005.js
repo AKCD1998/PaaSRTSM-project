@@ -3,7 +3,6 @@
 const express = require("express");
 const { randomUUID, timingSafeEqual } = require("node:crypto");
 
-const branchCode = "005";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fields = "job_id, business_date::text, phase, status, lease_until, preview_receipt, apply_receipt, prior_apply_receipts, updated_at";
 const readJson = express.json({ limit: "8kb" });
@@ -24,7 +23,7 @@ function matchesKey(actual, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function publicJob(row) {
+function publicJob(row, branchCode) {
   const expiredApply = row.phase === "apply" && row.status === "leased" && new Date(row.lease_until).getTime() <= Date.now();
   return {
     jobId: row.job_id, branchCode, businessDate: row.business_date,
@@ -87,21 +86,9 @@ function normalizedReceipt(receipt, phase) {
   return null;
 }
 
-function createStoreClose005Router({ config, db }) {
+function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiverKey, enabled, applyEnabled }) {
   const router = express.Router();
-  const dedicatedSubmitKey = config.storeClose005SubmitKey || "";
-  const dedicatedReceiverKey = config.storeClose005ReceiverKey || "";
-  const existingSubmitKey = config.stockCount005JobSubmitKey || "";
-  const existingReceiverKey = config.stockCount005JobReceiverKey || "";
-  const hasDedicatedKeys = Boolean(dedicatedSubmitKey || dedicatedReceiverKey);
-  // Reuse Chavit's already-provisioned 005 credentials to queue and read
-  // Preview only. Applying sales requires both dedicated store-close keys.
-  const submitKey = hasDedicatedKeys ? dedicatedSubmitKey : existingSubmitKey;
-  const receiverKey = hasDedicatedKeys ? dedicatedReceiverKey : existingReceiverKey;
-  const enabled = submitKey.length >= 32 && receiverKey.length >= 32 && submitKey !== receiverKey;
-  const applyEnabled = enabled && hasDedicatedKeys && config.storeClose005ApplyEnabled === true &&
-    ![existingSubmitKey, existingReceiverKey].includes(submitKey) &&
-    ![existingSubmitKey, existingReceiverKey].includes(receiverKey);
+  const showJob = row => publicJob(row, branchCode);
   const authorize = key => (req, res, next) => {
     if (!enabled) return res.status(503).json({ error: "Store-close queue disabled" });
     if (!matchesKey(req.get("X-Store-Close-Key"), key)) {
@@ -121,30 +108,30 @@ function createStoreClose005Router({ config, db }) {
   router.post("/", submit, readJson, send(async (req, res) => {
     const { branchCode: requestedBranch, businessDate } = req.body || {};
     if (requestedBranch !== branchCode || !validDate(businessDate)) {
-      return res.status(400).json({ error: "Use branch 005 and a valid YYYY-MM-DD business date" });
+      return res.status(400).json({ error: `Use branch ${branchCode} and a valid YYYY-MM-DD business date` });
     }
     if (Object.keys(req.body).some(key => !["branchCode", "businessDate"].includes(key))) {
       return res.status(400).json({ error: "Unexpected store-close request field" });
     }
     const added = await db.query(
-      `INSERT INTO ingest.store_close_jobs_005 (job_id, business_date) VALUES ($1, $2)
+      `INSERT INTO ${jobsTable} (job_id, business_date) VALUES ($1, $2)
        ON CONFLICT (business_date) DO NOTHING RETURNING ${fields}`,
       [randomUUID(), businessDate],
     );
-    if (added.rowCount) return res.status(201).json(publicJob(added.rows[0]));
-    const existing = await db.query(`SELECT ${fields} FROM ingest.store_close_jobs_005 WHERE business_date=$1`, [businessDate]);
-    return res.json(publicJob(existing.rows[0]));
+    if (added.rowCount) return res.status(201).json(showJob(added.rows[0]));
+    const existing = await db.query(`SELECT ${fields} FROM ${jobsTable} WHERE business_date=$1`, [businessDate]);
+    return res.json(showJob(existing.rows[0]));
   }));
 
   router.get("/:id", submit, send(async (req, res) => {
-    const found = await db.query(`SELECT ${fields} FROM ingest.store_close_jobs_005 WHERE job_id=$1`, [req.params.id]);
+    const found = await db.query(`SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1`, [req.params.id]);
     if (!found.rowCount) return res.sendStatus(404);
-    return res.json(publicJob(found.rows[0]));
+    return res.json(showJob(found.rows[0]));
   }));
 
   router.post("/:id/recheck", submit, send(async (req, res) => {
     const requeued = await db.query(
-      `UPDATE ingest.store_close_jobs_005 SET phase='preview', status='queued', lease_id=NULL, lease_until=NULL,
+      `UPDATE ${jobsTable} SET phase='preview', status='queued', lease_id=NULL, lease_until=NULL,
          prior_apply_receipts=CASE WHEN status='completed' THEN prior_apply_receipts ||
            jsonb_build_array(jsonb_build_object('completedAt', updated_at, 'receipt', apply_receipt))
            ELSE prior_apply_receipts END,
@@ -157,14 +144,14 @@ function createStoreClose005Router({ config, db }) {
       [req.params.id, safeApplyBlocks],
     );
     if (!requeued.rowCount) return res.status(409).json({ error: "Cannot recheck a job with a possible write outcome" });
-    return res.json(publicJob(requeued.rows[0]));
+    return res.json(showJob(requeued.rows[0]));
   }));
 
   router.post("/:id/authorize", submit, readJson, send(async (req, res) => {
     if (!applyEnabled) return res.status(409).json({ error: "Store-close execution disabled" });
     if (req.body?.confirm !== true) return res.status(400).json({ error: "Explicit confirmation is required" });
     const queued = await db.query(
-      `UPDATE ingest.store_close_jobs_005
+      `UPDATE ${jobsTable}
        SET phase='apply', status='queued', lease_id=NULL, lease_until=NULL, updated_at=now()
        WHERE job_id=$1 AND phase='preview' AND status='previewed'
          AND preview_receipt->'processorConfigured'='true'::jsonb
@@ -176,11 +163,11 @@ function createStoreClose005Router({ config, db }) {
          AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date RETURNING ${fields}`,
       [req.params.id],
     );
-    if (queued.rowCount) return res.json(publicJob(queued.rows[0]));
+    if (queued.rowCount) return res.json(showJob(queued.rows[0]));
     const existing = await db.query(
-      `SELECT ${fields} FROM ingest.store_close_jobs_005 WHERE job_id=$1 AND phase='apply'`, [req.params.id],
+      `SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1 AND phase='apply'`, [req.params.id],
     );
-    if (existing.rowCount) return res.json(publicJob(existing.rows[0]));
+    if (existing.rowCount) return res.json(showJob(existing.rows[0]));
     return res.status(409).json({ error: "Today's preview must confirm the processor and explain any held register uploads" });
   }));
 
@@ -188,13 +175,13 @@ function createStoreClose005Router({ config, db }) {
     const lease = randomUUID();
     const claimed = await db.query(
       `WITH candidate AS (
-         SELECT job_id FROM ingest.store_close_jobs_005
+         SELECT job_id FROM ${jobsTable}
          WHERE (phase='preview' AND (status='queued' OR (status='leased' AND lease_until<now())))
            OR ($1 AND phase='apply' AND status='queued'
                AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date)
          ORDER BY created_at, job_id LIMIT 1 FOR UPDATE SKIP LOCKED
        )
-       UPDATE ingest.store_close_jobs_005 AS jobs
+       UPDATE ${jobsTable} AS jobs
        SET status='leased', lease_id=$2,
            lease_until=now()+CASE WHEN jobs.phase='preview' THEN interval '2 minutes' ELSE interval '30 minutes' END,
            updated_at=now()
@@ -213,11 +200,16 @@ function createStoreClose005Router({ config, db }) {
         !validDate(businessDate) || !["preview", "apply"].includes(phase)) {
       return res.status(400).json({ error: "Invalid job or lease identity" });
     }
+    if (branchCode === "004" && phase === "preview" && receipt?.status === "previewed" &&
+        (!Object.hasOwn(receipt, "registerBillsOpenShift") ||
+          (!applyEnabled && receipt.processorConfigured === true))) {
+      return res.status(422).json({ error: "Branch 004 preview does not match the configured receiver" });
+    }
     const verified = normalizedReceipt(receipt, phase);
     if (!verified) return res.status(422).json({ error: "Incomplete store-close receipt" });
     const body = JSON.stringify(verified);
     const updated = await db.query(
-      `UPDATE ingest.store_close_jobs_005
+      `UPDATE ${jobsTable}
        SET status=$5, updated_at=now(),
          preview_receipt=CASE WHEN $3='preview' THEN $6::jsonb ELSE preview_receipt END,
          apply_receipt=CASE WHEN $3='apply' THEN $6::jsonb ELSE apply_receipt END
@@ -225,17 +217,49 @@ function createStoreClose005Router({ config, db }) {
          AND ($3='apply' OR lease_until>now()) RETURNING ${fields}`,
       [req.params.id, leaseId, phase, businessDate, verified.status, body],
     );
-    if (updated.rowCount) return res.json(publicJob(updated.rows[0]));
+    if (updated.rowCount) return res.json(showJob(updated.rows[0]));
     const existing = await db.query(
-      `SELECT ${fields} FROM ingest.store_close_jobs_005 WHERE job_id=$1 AND lease_id=$2 AND business_date=$4
+      `SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1 AND lease_id=$2 AND business_date=$4
          AND (CASE WHEN $3='preview' THEN preview_receipt ELSE apply_receipt END)=$5::jsonb`,
       [req.params.id, leaseId, phase, businessDate, body],
     );
-    if (existing.rowCount) return res.json(publicJob(existing.rows[0]));
+    if (existing.rowCount) return res.json(showJob(existing.rows[0]));
     return res.status(409).json({ error: "Job no longer belongs to this lease" });
   }));
 
   return router;
 }
 
-module.exports = { createStoreClose005Router };
+function createStoreClose005Router({ config, db }) {
+  const dedicatedSubmitKey = config.storeClose005SubmitKey || "";
+  const dedicatedReceiverKey = config.storeClose005ReceiverKey || "";
+  const existingSubmitKey = config.stockCount005JobSubmitKey || "";
+  const existingReceiverKey = config.stockCount005JobReceiverKey || "";
+  const hasDedicatedKeys = Boolean(dedicatedSubmitKey || dedicatedReceiverKey);
+  // Preserve the previously provisioned 005 Preview credentials.
+  const submitKey = hasDedicatedKeys ? dedicatedSubmitKey : existingSubmitKey;
+  const receiverKey = hasDedicatedKeys ? dedicatedReceiverKey : existingReceiverKey;
+  const enabled = submitKey.length >= 32 && receiverKey.length >= 32 && submitKey !== receiverKey;
+  const applyEnabled = enabled && hasDedicatedKeys && config.storeClose005ApplyEnabled === true &&
+    ![existingSubmitKey, existingReceiverKey].includes(submitKey) &&
+    ![existingSubmitKey, existingReceiverKey].includes(receiverKey);
+  return createStoreCloseRouter({
+    db, branchCode: "005", jobsTable: "ingest.store_close_jobs_005",
+    submitKey, receiverKey, enabled, applyEnabled,
+  });
+}
+
+function createStoreClose004Router({ config, db }) {
+  const submitKey = config.storeClose004SubmitKey || "";
+  const receiverKey = config.storeClose004ReceiverKey || "";
+  const otherKeys = [config.storeClose005SubmitKey, config.storeClose005ReceiverKey,
+    config.stockCount005JobSubmitKey, config.stockCount005JobReceiverKey];
+  const enabled = submitKey.length >= 32 && receiverKey.length >= 32 && submitKey !== receiverKey &&
+    !otherKeys.includes(submitKey) && !otherKeys.includes(receiverKey);
+  return createStoreCloseRouter({
+    db, branchCode: "004", jobsTable: "ingest.store_close_jobs_004",
+    submitKey, receiverKey, enabled, applyEnabled: enabled && config.storeClose004ApplyEnabled === true,
+  });
+}
+
+module.exports = { createStoreClose005Router, createStoreClose004Router };
