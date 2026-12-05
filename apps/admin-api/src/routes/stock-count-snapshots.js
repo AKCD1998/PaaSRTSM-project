@@ -48,11 +48,11 @@ function parseRow(row) {
   };
 }
 
-function parseSnapshot(body) {
-  if (!body || body.branchCode !== "005" || body.warehouseCode !== "001"
-      || body.source !== "ada_stock_card" || body.machine !== "POSSRV"
+function parseSnapshot(body, branchCode, machine) {
+  if (!body || body.branchCode !== branchCode || body.warehouseCode !== "001"
+      || body.source !== "ada_stock_card" || body.machine !== machine
       || body.instance !== "SQLEXPRESS" || body.database !== "AdaAcc") {
-    badInput("Expected the authorized Ada Stock Card source for 005/001 Retail");
+    badInput("Expected the authorized Ada Stock Card source for " + branchCode + "/001 Retail");
   }
 
   const { syncRunId, countMonth, capturedAt, sourceRowCount, rows } = body;
@@ -102,7 +102,7 @@ function parseSnapshot(body) {
   }
   summary.includedCount = retained.length;
   const identity = {
-    syncRunId, branchCode: "005", warehouseCode: "001", countMonth,
+    syncRunId, branchCode, warehouseCode: "001", countMonth,
     capturedAt: new Date(timestamp).toISOString(),
   };
   // Include rows excluded from printing in the digest, so a retry cannot silently
@@ -112,7 +112,7 @@ function parseSnapshot(body) {
   return { ...identity, summary, digest, rows: retained.sort(byStockCode) };
 }
 
-function createStockCountUploadRouter({ db, uploadKey }) {
+function createStockCountUploadRouter({ db, uploadKey, branchCode = "005", machine = "POSSRV" }) {
   const router = express.Router();
   const pin = typeof uploadKey === "string" && uploadKey.length >= 32 ? sha256(uploadKey) : null;
   router.post("/", (req, res, next) => {
@@ -125,7 +125,7 @@ function createStockCountUploadRouter({ db, uploadKey }) {
     next();
   }, express.json({ limit: "5mb" }), async (req, res, next) => {
     try {
-      const snapshot = parseSnapshot(req.body);
+      const snapshot = parseSnapshot(req.body, branchCode, machine);
       const params = [snapshot.syncRunId, snapshot.branchCode, snapshot.warehouseCode];
       const inserted = await db.query(
         "INSERT INTO ingest.stock_count_snapshots " +
@@ -133,7 +133,7 @@ function createStockCountUploadRouter({ db, uploadKey }) {
         "SELECT run.sync_run_id, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb " +
         "FROM ingest.sync_runs run " +
         "WHERE run.sync_run_id = $1 AND run.branch_code = $2 AND run.source_name = 'adapos_sync' " +
-        "AND run.sync_type = 'adapos_branch_005' AND run.status = 'success' AND run.apply_status = 'applied' AND run.finished_at <= $5 " +
+        "AND run.sync_type = 'adapos_branch_' || $2::text AND run.status = 'success' AND run.apply_status = 'applied' AND run.finished_at <= $5 " +
         "AND $5 <= now() " +
         "ON CONFLICT (sync_run_id, branch_code, warehouse_code) DO NOTHING " +
         "RETURNING " + summaryFields,
@@ -146,9 +146,9 @@ function createStockCountUploadRouter({ db, uploadKey }) {
         params,
       );
       const saved = existing.rows[0];
-      if (!saved) return res.status(409).json({ error: "An applied 005 sync run is required before capturing stock" });
+      if (!saved) return res.status(409).json({ error: "An applied " + branchCode + " sync run is required before capturing stock" });
       if (saved.payload_sha256 !== snapshot.digest) {
-        return res.status(409).json({ error: "This run already has a different 005/001 snapshot" });
+        return res.status(409).json({ error: "This run already has a different " + branchCode + "/001 snapshot" });
       }
       return res.json({ ...saved, replayed: true });
     } catch (error) {
@@ -175,7 +175,7 @@ function createStockCountReadRouter({ db, requireAuthMiddleware, requireRoleMidd
     try {
       const result = await db.query(
         "SELECT " + summaryFields + ", rows FROM ingest.stock_count_snapshots " +
-        "WHERE sync_run_id = $1 AND branch_code = '005' AND warehouse_code = '001'",
+        "WHERE sync_run_id = $1 AND branch_code IN ('004','005') AND warehouse_code = '001'",
         [req.params.runId],
       );
       if (!result.rows[0]) return res.status(404).json({ error: "Stock count snapshot not found" });

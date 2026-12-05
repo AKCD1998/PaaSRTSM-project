@@ -84,6 +84,83 @@ test("warehouse snapshot HTTP intake and admin read on Postgres", { skip: !testU
     assert.deepEqual(detail.body.rows[1].reviewReasons, []);
     assert.ok(detail.body.rows[2].reviewReasons.includes("quantity"));
     assert.deepEqual(detail.body.rows[3].reviewReasons, ["category"]);
+    const fs = require("node:fs");
+    const xlsx = require("xlsx");
+    const { createHash, randomUUID } = require("node:crypto");
+    const { xlsxType } = require("../apps/admin-api/src/routes/stock-count-jobs");
+    const queue = "/api/stock-count-jobs-004";
+    const upload004 = "/api/sync/stock-count-snapshots-004";
+    const routes004 = "../migrations/";
+    for (const file of ["098_add_stock_count_jobs_005.sql", "102_add_stock_count_jobs_004.sql"]) {
+      await db.query(fs.readFileSync(join(__dirname, routes004, file), "utf8"));
+    }
+    await db.query("INSERT INTO ingest.sync_runs VALUES " +
+      "(2573,'004','adapos_sync','success','applied',now()-interval '20 seconds','adapos_branch_004')");
+    const transferKey = "fixture-only-stock-count-upload-004-001";
+    const submitKey = "fixture-only-stock-count-submit-004-001";
+    const receiverKey = "fixture-only-stock-count-receiver-004-001";
+    const c004 = loadConfig({
+      NODE_ENV: "test", DATABASE_URL: testUrl, AUTH_JWT_SECRET: "test-stockcount-004-session",
+      STOCK_COUNT_004_RETAIL_UPLOAD_KEY: transferKey, STOCK_COUNT_004_JOB_SUBMIT_KEY: submitKey,
+      STOCK_COUNT_004_JOB_RECEIVER_KEY: receiverKey,
+    });
+    const client = supertest(createApp({ config: c004, db }).app);
+    const post = resource => client.post(queue + resource).set("X-Stock-Count-Job-Key", submitKey);
+    const receive = resource => client.post(queue + resource).set("X-Stock-Count-Job-Key", receiverKey);
+    await client.post(upload004).set("X-Stock-Count-Upload-Key", transferKey)
+      .send({ ...payload, syncRunId: "2573" }).expect(400);
+    await client.post(upload004).set("X-Stock-Count-Upload-Key", transferKey)
+      .send({ ...payload, syncRunId: "2573", branchCode: "004", machine: "SERVER004" }).expect(201);
+
+    const prepared = (await post("/prepare").send({ requestId: randomUUID(), reuseSyncRunId: "2573" }).expect(201)).body;
+    const prepareClaim = (await receive("/claim").send({ allowApply: false }).expect(200)).body;
+    const prepareReceipt = { jobId: prepared.jobId, status: "snapshot_ready", syncRunId: "2573" };
+    await receive("/" + prepared.jobId + "/complete").send({ ...prepareClaim, receipt: prepareReceipt }).expect(200);
+    const snapshot = (await client.get(queue + "/snapshot/2573").set("X-Stock-Count-Job-Key", submitKey).expect(200)).body;
+    assert.equal(snapshot.branch_code, "004");
+    const workbookResponse = await client.get(queue + "/snapshot/2573?format=xlsx&category=normal")
+      .set("X-Stock-Count-Job-Key", submitKey).buffer(true).parse((res, done) => {
+        const chunks = [];
+        res.on("data", chunk => chunks.push(chunk));
+        res.on("end", () => done(null, Buffer.concat(chunks)));
+      }).expect(200);
+    const workbook004 = xlsx.read(workbookResponse.body);
+    assert.deepEqual(workbook004.SheetNames, ["ปกติ"]);
+    const ws = workbook004.Sheets["ปกติ"];
+    assert.equal(ws.D3.v, "000002");
+    assert.equal(ws.F3.v, 10);
+    assert.equal(ws.H3?.v ?? "", "");
+    ws.A1.v += " | [TEST]";
+    ws.H3 = { t: "n", v: 9 };
+    const output = () => xlsx.write(workbook004, { type: "buffer", bookType: "xlsx" });
+    await post("/?runId=2573&pilot=1").set("Content-Type", xlsxType).send(output()).expect(422);
+    ws.H3.v = 10;
+    const file = output();
+    const sha = createHash("sha256").update(file).digest("hex");
+    const pilot = (await post("/?runId=2573&pilot=1").set("Content-Type", xlsxType).send(file).expect(201)).body;
+    const id = "/" + pilot.jobId;
+    await post(id + "/authorize-save").send({ confirmUnapproved: true, sourceSha256: sha }).expect(409);
+    const candidate = (await receive("/claim").send({ allowApply: false }).expect(200)).body;
+    assert.equal(candidate.job.jobId, pilot.jobId);
+    assert.equal(candidate.job.files[0].records[0].quantity, "10");
+    const receipt = {
+      jobId: pilot.jobId, branch: "004", warehouse: "001", event: "2026-12", heldRows: [],
+      mode: "Preview", status: "previewed", documents: [],
+      groups: [{ category: "normal", rows: 1, explicitZeroRows: 0, sourceSha256: sha, countDigest: "a".repeat(64) }],
+    };
+    await receive(id + "/complete").send({ ...candidate, receipt }).expect(200);
+    await receive(id + "/complete").send({ ...candidate, receipt }).expect(200);
+    await post(id + "/authorize-save").send({ confirmUnapproved: true, sourceSha256: sha }).expect(200);
+    await receive("/claim").send({ allowApply: false }).expect(204);
+    const apply = (await receive("/claim").send({ allowApply: true }).expect(200)).body;
+    const doc = { category: "normal", result: "SAVED", rows: 1, branch: "004", warehouse: "001", documentNumber: "IU00426-000001" };
+    const savedReceipt = { ...receipt, mode: "Apply", status: "saved", documents: [{ ...doc, approved: 1 }] };
+    await receive(id + "/complete").send({ ...apply, receipt: savedReceipt }).expect(422);
+    savedReceipt.documents[0].approved = 0;
+    const completed = (await receive(id + "/complete").send({ ...apply, receipt: savedReceipt }).expect(200)).body;
+    assert.equal(completed.status, "saved");
+    assert.equal(completed.result.documents[0].approved, 0);
+
   } finally {
     await db.end();
   }
