@@ -21,7 +21,7 @@ if ($env:COMPUTERNAME -cne 'SERVER004') { throw 'Run only on SERVER004.' }
 function Save-Json([string]$Path, $Data) {
     $temporary = $Path + '.tmp'
     [IO.File]::WriteAllText($temporary, ($Data | ConvertTo-Json -Depth 15 -Compress), $utf8)
-    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, $null) }
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
     else { [IO.File]::Move($temporary, $Path) }
 }
 
@@ -83,6 +83,18 @@ function Invoke-Morning([string]$Reuse) {
     throw 'Morning Sync produced no fresh successful APPLIED log in seven minutes.'
 }
 
+function Get-ApprovedSubtypes {
+    $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $path = Join-Path $PSScriptRoot 'approved-subtypes.json'
+    if ([IO.File]::Exists($path)) {
+        foreach ($reference in ([IO.File]::ReadAllText($path) | ConvertFrom-Json)) {
+            $key = $reference.sku + '|' + $reference.barcode
+            $index.Add($key, $reference)
+        }
+    }
+    return ,$index
+}
+
 function Read-StockCard([string]$RunId) {
     $connection = Open-004Sql
     try {
@@ -93,13 +105,14 @@ function Read-StockCard([string]$RunId) {
         $command.Parameters.Add('@warehouse', [Data.SqlDbType]::VarChar, 3).Value = '001'
         $command.Parameters.Add('@periodStart', [Data.SqlDbType]::DateTime).Value = [datetime]::new(2026,12,1)
         $command.Parameters.Add('@periodEnd', [Data.SqlDbType]::DateTime).Value = [datetime]::new(2027,1,1)
+        $approvedSubtypes = Get-ApprovedSubtypes
         $reader = $command.ExecuteReader()
         $items = [Collections.Generic.List[object]]::new()
         $stamp = $null
         try {
             while ($reader.Read()) {
                 if (!$stamp) {
-                    $stamp = [DateTimeOffset]::Parse($reader.GetString(0)).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+                    $stamp = [DateTimeOffset]::Parse($reader.GetString(0)).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
                 }
                 if ($reader.IsDBNull(1)) { continue }
                 $item = [ordered]@{}
@@ -109,6 +122,11 @@ function Read-StockCard([string]$RunId) {
                 $qty = if ($reader.IsDBNull(9)) { $null } else { $reader.GetString(9) -replace '(\.\d*?[1-9])0+$','$1' -replace '\.0+$','' }
                 $unknown = [long]$reader.GetValue(10)
                 if ($qty -and $qty -notmatch '^-?(0|[1-9][0-9]{0,15})(\.[0-9]{1,8})?$') { $qty = $null; $unknown++ }
+                $referenceKey = $item.productCode + '|' + $item.barcode
+                if (!$item.subtype -and $approvedSubtypes.ContainsKey($referenceKey)) {
+                    $reference = $approvedSubtypes[$referenceKey]
+                    if ($reference.category -ceq $item.category) { $item.subtype = $reference.subtype }
+                }
                 $item.quantity = $qty
                 $item.unknownMovementCount = $unknown
                 $items.Add($item)
