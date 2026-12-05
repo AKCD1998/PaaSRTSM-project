@@ -23,6 +23,9 @@ BEGIN TRY
   IF EXISTS (SELECT 1 FROM dbo.TCNTLockDoc WITH(UPDLOCK,HOLDLOCK)
              WHERE FTLokDocNo='PA' AND FTLokDocType='0' AND FTLokModule='Process All Document')
     RAISERROR('Ada already has a Process All lock.',16,1);
+  IF @branch='001' AND EXISTS (SELECT 1 FROM dbo.TPSTLogInSub WITH(UPDLOCK,HOLDLOCK)
+      WHERE FTPosCode IN ('001','002') AND FTLogStatus='1' AND FTLogStaPrc='1')
+    RAISERROR('Branch 001 requires all shifts to be closed.',16,1);
   INSERT dbo.TCNTLockDoc
     (FTLokDocNo,FTLokDocType,FTLokModule,FTUsrCode,FTLokHwName,FDLokDate,FTLokTblName,FTLokAppName)
     VALUES ('PA','0','Process All Document',@Operator,@WorkName,@startTime,'','AdaPos');
@@ -115,47 +118,44 @@ BEGIN TRY
     SET @pos=CASE @pos WHEN '001' THEN '002' ELSE NULL END;
   END;
 
-  IF EXISTS (
-    SELECT 1 FROM dbo.TPSTSalHD
-    WHERE FDShdDocDate>=@Day AND FDShdDocDate<DATEADD(day,1,@Day)
-     AND FTShdStaDoc='1' AND (ISNULL(FTShdStaPrcDoc,'')='' OR ISNULL(FTShdStaVatUpld,'')='')
-     AND (FDShdDocDate<>@Day OR ISNULL(FTBchCode,'')<>'005' OR ISNULL(FTWahCode,'')<>'001'
-       OR ISNULL(FTShdDocType,'') NOT IN ('1','9') OR ISNULL(FTShdStaPaid,'')<>'3'
-       OR ISNULL(FTShdStaPrcDoc,'')<>'' OR ISNULL(FTShdStaPrcStk,'')<>'' OR ISNULL(FTShdStaVatUpld,'')<>''
-       OR ISNULL(FTShdStaVatType,'')<>'3' OR ISNULL(FTShdStaVatSend,'')<>'1'
-       OR ISNULL(FTShdDocVatFull,'')<>''
-       OR (FTShdDocType='1' AND (ISNULL(FTCstCode,'')<>'' OR ISNULL(FTShdCstName,'')<>'' OR ISNULL(FTShdCstAddr,'')<>'')))
-  ) RAISERROR('Unsupported sale, return, invoice or partial posting in this close.',16,1);
+  /* BILL SCOPE */
+  IF EXISTS (SELECT 1 FROM #RelayAssessment WHERE Reason NOT IN ('eligible','shift_open'))
+    RAISERROR('A sale, tax profile or stock line needs review after upload.',16,1);
   IF NOT EXISTS (SELECT 1 FROM dbo.TCNMAcPrd WHERE @Day BETWEEN FDPrdStart AND FDPrdEnd)
     RAISERROR('Accounting date is outside the open period.',16,1);
 
-  SELECT FTShdDocNo,FTShdDocType,FCShdGrand,FCShdPaid INTO #Bills FROM dbo.TPSTSalHD
-  WHERE FDShdDocDate=@Day AND FTShdDocType IN ('1','9') AND FTShdStaDoc='1' AND ISNULL(FTShdStaPrcDoc,'')='';
+  SELECT h.FTShdDocNo,h.FTShdDocType,h.FCShdGrand,h.FCShdPaid,
+         a.ResolvedCustomer,a.ResolvedName,a.ResolvedAddress INTO #Bills
+  FROM dbo.TPSTSalHD h
+  JOIN #RelayAssessment a ON a.DocNo=h.FTShdDocNo AND a.DocType=h.FTShdDocType AND a.SourcePos='C'
+  WHERE h.FTBchCode=@branch AND a.Reason='eligible';
   IF NOT EXISTS (SELECT 1 FROM #Bills) RAISERROR('No pending sale or return to prove this close.',16,1);
   CREATE UNIQUE CLUSTERED INDEX BillsByDoc ON #Bills(FTShdDocNo);
 
-  IF EXISTS (SELECT 1 FROM dbo.TPSTSalDT d INNER JOIN #Bills b ON b.FTShdDocNo=d.FTShdDocNo
-      WHERE d.FDShdDocDate<>@Day OR d.FTShdDocType<>b.FTShdDocType OR d.FTBchCode<>@branch
-        OR ISNULL(d.FTSdtStaPrcStk,'')<>'' OR ISNULL(d.FTSdtStaPrcStkCrd,'')<>''
-        OR ISNULL(d.FTSdtStaPdt,'')<>CASE WHEN b.FTShdDocType='1' THEN '1' ELSE '2' END
-        OR ISNULL(d.FTPdtStaSet,'')<>'1'
-        OR ISNULL(d.FCSdtQtyAll,0)<=0 OR ISNULL(d.FTSdtStkCode,'')='')
-    OR EXISTS (SELECT 1 FROM #Bills b WHERE NOT EXISTS
-              (SELECT 1 FROM dbo.TPSTSalDT d WHERE d.FTShdDocNo=b.FTShdDocNo))
-    OR EXISTS (SELECT 1 FROM dbo.TPSTSalDT d WHERE d.FDShdDocDate=@Day AND d.FTShdDocType IN ('1','9')
-        AND ISNULL(d.FTSdtStaPrcStk,'')='' AND NOT EXISTS
-              (SELECT 1 FROM #Bills b WHERE b.FTShdDocNo=d.FTShdDocNo))
-    RAISERROR('Unexpected sale-line scope or stock profile.',16,1);
-  IF EXISTS (SELECT 1 FROM dbo.TCNTPdtStkCard c INNER JOIN #Bills b ON b.FTShdDocNo=c.FTStkDocNo)
-    OR EXISTS (SELECT 1 FROM dbo.TCNTPdtStkCardBch c INNER JOIN #Bills b ON b.FTShdDocNo=c.FTStkDocNo)
-    OR EXISTS (SELECT 1 FROM dbo.TACTVatHD v INNER JOIN #Bills b ON b.FTShdDocNo=v.FTXihDocNo)
-    RAISERROR('A pending bill already has a movement or associated tax invoice.',16,1);
+  -- Ada stages all unmarked detail for a business date. Confirm that every
+  -- such line belongs to this plan before letting the native daily procs write.
+  IF EXISTS (SELECT 1 FROM dbo.TPSTSalDT d WHERE d.FDShdDocDate=@Day AND d.FTBchCode=@branch
+       AND d.FTShdDocType IN ('1','9') AND ISNULL(d.FTSdtStaPrcStk,'')=''
+       AND NOT EXISTS (SELECT 1 FROM #Bills b WHERE b.FTShdDocNo=d.FTShdDocNo AND b.FTShdDocType=d.FTShdDocType))
+    RAISERROR('Ada date processing includes unplanned sale lines.',16,1);
 
-  SELECT d.FTShdDocNo,d.FTSdtStkCode,CASE WHEN b.FTShdDocType='1' THEN '3' ELSE '4' END AS CardType,
-      SUM(d.FCSdtQtyAll) AS Qty
-   INTO #ExpectedCards
-   FROM dbo.TPSTSalDT d INNER JOIN #Bills b ON b.FTShdDocNo=d.FTShdDocNo
-   GROUP BY d.FTShdDocNo,d.FTSdtStkCode,b.FTShdDocType;
+  -- Native Ada excludes Void from both movements, applies stock control
+  -- to stock codes, and explodes set flag 3 only for APdtSet=2.
+  SELECT m.DocNo AS FTShdDocNo,m.StockCode AS FTSdtStkCode,
+       CASE WHEN m.DocType='1' THEN '3' ELSE '4' END AS CardType,SUM(m.Qty) AS Qty
+  INTO #ExpectedCards
+  FROM (
+      SELECT d.DocNo,d.DocType,d.StockCode,d.Qty
+      FROM #RelayDetails d JOIN #Bills b ON b.FTShdDocNo=d.DocNo AND b.FTShdDocType=d.DocType
+      WHERE d.SourcePos='C' AND d.LineState<>'4'
+      UNION ALL
+      SELECT d.DocNo,d.DocType,p.FTPdtStkCode,d.Qty*s.FCPstQty
+      FROM #RelayDetails d JOIN #Bills b ON b.FTShdDocNo=d.DocNo AND b.FTShdDocType=d.DocType
+      JOIN dbo.TCNTPdtSet s ON s.FTPdtCode=d.Sku JOIN dbo.TCNMPdt p ON p.FTPdtCode=s.FTPstCode
+      WHERE d.SourcePos='C' AND d.LineState<>'4' AND d.SetFlag='3' AND @SetPolicy='2'
+  ) m
+  JOIN dbo.TCNMPdt p ON p.FTPdtCode=m.StockCode AND p.FTPdtStkControl='1'
+  GROUP BY m.DocNo,m.StockCode,m.DocType;
   SELECT FTSdtStkCode,SUM(CASE WHEN CardType='3' THEN Qty ELSE -Qty END) AS Qty INTO #ExpectedWarehouse
   FROM #ExpectedCards GROUP BY FTSdtStkCode;
   SELECT e.FTSdtStkCode,ISNULL(SUM(w.FCWahQty),0) AS Qty INTO #BeforeWarehouse
@@ -172,9 +172,9 @@ BEGIN TRY
     BEGIN
       EXEC sys.sp_executesql @clearStage,N'@name varchar(50)',@name=@WorkName;
       IF @kind='1'
-        EXEC dbo.STP_DOCxTPSTSalDT1Day @branch,@WorkName,'2',0,2,@dayText,@dayText,@time,@Operator,@rc OUTPUT;
+        EXEC dbo.STP_DOCxTPSTSalDT1Day @branch,@WorkName,@SetPolicy,0,2,@dayText,@dayText,@time,@Operator,@rc OUTPUT;
       ELSE
-        EXEC dbo.STP_DOCxTPSTSalDT9Day @branch,@WorkName,'2',0,2,@dayText,@dayText,@time,@Operator,@rc OUTPUT;
+        EXEC dbo.STP_DOCxTPSTSalDT9Day @branch,@WorkName,@SetPolicy,0,2,@dayText,@dayText,@time,@Operator,@rc OUTPUT;
       IF ISNULL(@rc,-1)<>0 RAISERROR('Ada aggregate sale or return staging failed.',16,1);
       EXEC dbo.STP_DOCxPrcApprove @WorkName,'','0','1','0',2,@dayText,@time,@Operator,@rc OUTPUT;
       IF ISNULL(@rc,-1)<>0 RAISERROR('Ada warehouse posting failed.',16,1);
@@ -186,10 +186,10 @@ BEGIN TRY
   -- Apply the cached pending-quantity change before native Ada recalculates it.
   UPDATE q SET FCPdtQtyNow=ISNULL(q.FCPdtQtyNow,0)+e.Qty
    FROM dbo.TCNTPdtQtyNotApv q JOIN #ExpectedWarehouse e ON e.FTSdtStkCode=q.FTPdtStkCode
-   JOIN dbo.TCNMPdt p ON p.FTPdtStkCode=e.FTSdtStkCode AND p.FCPdtSFactor=1 AND p.FTPdtStkControl='1';
+   JOIN dbo.TCNMPdt p ON p.FTPdtCode=e.FTSdtStkCode AND p.FCPdtSFactor=1 AND p.FTPdtStkControl='1';
   INSERT dbo.TCNTPdtQtyNotApv(FTPdtStkCode,FCPdtDayEnd,FDPdtDayEnd,FCPdtQtyNow)
    SELECT e.FTSdtStkCode,0,NULL,e.Qty FROM #ExpectedWarehouse e
-   INNER JOIN dbo.TCNMPdt p ON p.FTPdtStkCode=e.FTSdtStkCode AND p.FCPdtSFactor=1 AND p.FTPdtStkControl='1'
+   INNER JOIN dbo.TCNMPdt p ON p.FTPdtCode=e.FTSdtStkCode AND p.FCPdtSFactor=1 AND p.FTPdtStkControl='1'
    WHERE NOT EXISTS (SELECT 1 FROM dbo.TCNTPdtQtyNotApv q WHERE q.FTPdtStkCode=e.FTSdtStkCode);
 
   UPDATE d SET FTSdtStaPrcStk='1', FDDateUpd=@Day,FTTimeUpd=@time,FTWhoUpd=@Operator
@@ -205,15 +205,14 @@ BEGIN TRY
   WHILE @@FETCH_STATUS=0
   BEGIN
     EXEC sys.sp_executesql @clearStage,N'@name varchar(50)',@name=@WorkName;
-    UPDATE dbo.TPSTSalHD SET FTShdStaVatUpld='1',FTShdDocVatFull=@doc,
-       FTCstCode=CASE WHEN @kind='1' THEN '' ELSE FTCstCode END,
-       FTShdCstName=CASE WHEN @kind='1' THEN '' ELSE FTShdCstName END,
-       FTShdCstAddr=CASE WHEN @kind='1' THEN '' ELSE FTShdCstAddr END
-     WHERE FTShdDocNo=@doc AND FTBchCode=@branch AND FTShdDocType=@kind;
+    UPDATE h SET FTShdStaVatUpld='1',FTShdDocVatFull=@doc,
+       FTCstCode=b.ResolvedCustomer,FTShdCstName=b.ResolvedName,FTShdCstAddr=b.ResolvedAddress
+    FROM dbo.TPSTSalHD h JOIN #Bills b ON b.FTShdDocNo=h.FTShdDocNo AND b.FTShdDocType=h.FTShdDocType
+    WHERE h.FTShdDocNo=@doc AND h.FTBchCode=@branch AND h.FTShdDocType=@kind;
     IF @kind='1'
-      EXEC dbo.STP_DOCxTACTVatDT1 @branch,@WorkName,'2','1',0,2,@doc,@dayText,@time,@Operator,@rc OUTPUT;
+      EXEC dbo.STP_DOCxTACTVatDT1 @branch,@WorkName,@SetPolicy,'1',0,2,@doc,@dayText,@time,@Operator,@rc OUTPUT;
     ELSE
-      EXEC dbo.STP_DOCxTACTVatDT9 @branch,@WorkName,'2','1',0,2,@doc,@dayText,@time,@Operator,@rc OUTPUT;
+      EXEC dbo.STP_DOCxTACTVatDT9 @branch,@WorkName,@SetPolicy,'1',0,2,@doc,@dayText,@time,@Operator,@rc OUTPUT;
     IF ISNULL(@rc,-1)<>0 RAISERROR('Ada simplified receipt staging failed.',16,1);
     EXEC dbo.STP_DOCxPrcApprove @WorkName,@doc,'0','0','1',2,@dayText,@time,@Operator,@rc OUTPUT;
     IF ISNULL(@rc,-1)<>0 RAISERROR('Ada per-bill Stock Card posting failed.',16,1);
@@ -231,8 +230,9 @@ BEGIN TRY
   FROM dbo.TCNTPdtStkCard c JOIN #Bills b ON b.FTShdDocNo=c.FTStkDocNo
   WHERE c.FTBchCode=@branch AND c.FTWahCode='001' AND c.FTStkType IN ('3','4') AND c.FDStkDate=@Day;
   IF (SELECT COUNT(*) FROM #ExpectedCards)<>(SELECT COUNT(*) FROM #ActualCards)
-    OR EXISTS (SELECT FTShdDocNo,FTSdtStkCode,CardType,Qty FROM #ExpectedCards EXCEPT
-               SELECT FTStkDocNo,FTPdtStkCode,FTStkType,FCStkQty FROM #ActualCards)
+    OR EXISTS (SELECT 1 FROM #ExpectedCards e FULL OUTER JOIN #ActualCards a
+        ON a.FTStkDocNo=e.FTShdDocNo AND a.FTPdtStkCode=e.FTSdtStkCode AND a.FTStkType=e.CardType
+        WHERE e.FTShdDocNo IS NULL OR a.FTStkDocNo IS NULL OR ABS(e.Qty-a.FCStkQty)>0.000001)
     RAISERROR('Stock Card readback does not match the paid receipts.',16,1);
   IF EXISTS (SELECT e.FTSdtStkCode FROM #ExpectedWarehouse e
     JOIN #BeforeWarehouse b ON b.FTSdtStkCode=e.FTSdtStkCode
@@ -243,7 +243,11 @@ BEGIN TRY
      WHERE h.FTBchCode=@branch AND (ISNULL(h.FTShdStaPrcDoc,'')<>'1' OR ISNULL(h.FTShdStaPrcStk,'')<>'1'
        OR ISNULL(h.FTShdStaVatUpld,'')<>'1' OR ISNULL(h.FTShdDocVatFull,'')<>b.FTShdDocNo
        OR ISNULL(h.FTShdStaVatType,'')<>'3'
+       OR ISNULL(h.FTCstCode,'')<>ISNULL(b.ResolvedCustomer,'')
+       OR ISNULL(h.FTShdCstName,'')<>ISNULL(b.ResolvedName,'')
+       OR ISNULL(h.FTShdCstAddr,'')<>ISNULL(b.ResolvedAddress,'')
        OR ISNULL(h.FCShdGrand,0)<>ISNULL(b.FCShdGrand,0) OR ISNULL(h.FCShdPaid,0)<>ISNULL(b.FCShdPaid,0)))
+    OR EXISTS (SELECT 1 FROM dbo.TACTVatHD v JOIN #Bills b ON v.FTXihDocNo=b.FTShdDocNo WHERE v.FTBchCode=@branch)
     OR EXISTS (SELECT 1 FROM dbo.TPSTSalDT d JOIN #Bills b ON b.FTShdDocNo=d.FTShdDocNo
                WHERE ISNULL(d.FTSdtStaPrcStk,'')<>'1' OR ISNULL(d.FTSdtStaPrcStkCrd,'')<>'1')
     RAISERROR('Simplified receipt or sale status readback failed.',16,1);
@@ -257,6 +261,10 @@ BEGIN TRY
          (SELECT COUNT(*) FROM #ActualCards) AS CardCount,
          (SELECT COUNT(*) FROM #ExpectedWarehouse) AS WarehouseCodes,
          @skipped AS SkippedRegisterBills;
+  SELECT b.FTShdDocNo AS PostedDocument,b.FTShdDocType AS PostedType,
+         CONVERT(decimal(19,2),ISNULL(b.FCShdGrand,0)) AS DocumentTotal,
+         (SELECT COUNT(*) FROM #ActualCards a WHERE a.FTStkDocNo=b.FTShdDocNo) AS DocumentCardRows
+  FROM #Bills b ORDER BY b.FTShdDocNo;
 END TRY
 BEGIN CATCH
   IF XACT_STATE()<>0 ROLLBACK TRANSACTION;

@@ -75,10 +75,11 @@ test("001 isolates the queue and waits for every shift even when no register bil
     const { openRegisterCount, ...missingCount } = preview;
     await finish(openPreview, missingCount).expect(422);
     await finish(openPreview, { ...preview, openRegisterCount: 1 }).expect(200);
-    await authorize().expect(409);
-    await recheck().expect(200);
-    await finish((await claim(false).expect(200)).body, preview).expect(200);
-    await authorize().expect(200);
+    const { body: waiting } = await authorize().expect(202);
+    assert.equal(waiting.phase, "apply");
+    assert.equal(waiting.status, "queued");
+    assert.equal(waiting.waitingFor, "shifts_open");
+    assert.equal((await create(submitKey, "001").expect(200)).body.jobId, job.jobId);
     await claim(false).expect(204);
     const firstApply = (await claim(true).expect(200)).body;
     await claim(true).expect(204);

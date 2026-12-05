@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+Import-Module (Join-Path $PSScriptRoot 'StoreCloseParitySql.psm1') -ErrorAction Stop
 if ($Operator -cnotmatch '^[A-Za-z0-9_.-]{1,20}$') { throw 'Configure the verified Ada operator code.' }
 if ($ExpectedSqlSha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw 'Configure the reviewed Ada SQL hash.' }
 $sqlFile = Join-Path $PSScriptRoot 'Close-Store005-ObservedSales.sql'
@@ -16,7 +17,7 @@ $sha256 = [Security.Cryptography.SHA256]::Create()
 try { $observedHash = [BitConverter]::ToString($sha256.ComputeHash($bytes)).Replace('-','') }
 finally { $sha256.Dispose() }
 if ($observedHash -ine $ExpectedSqlSha256) { throw 'Ada SQL hash changed.' }
-$approvedSql = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+$approvedSql = Add-StoreCloseBillScope ([Text.UTF8Encoding]::new($false, $true).GetString($bytes))
 
 if ($FixtureDirectory) {
     $folder = (Resolve-Path -LiteralPath $FixtureDirectory).Path
@@ -88,8 +89,13 @@ ORDER BY b.backup_set_id DESC;
     $command.Parameters.Add('@Operator', [Data.SqlDbType]::VarChar, 100).Value = $Operator
     $reader = $command.ExecuteReader()
     $results = @()
+    $postedDocuments = @()
     try {
         do {
+            if ($reader.FieldCount -gt 0 -and $reader.GetName(0) -ceq 'PostedDocument') {
+                $postedDocuments = @(Read-StoreClosePostedDocuments $reader)
+                continue
+            }
             while ($reader.Read()) {
                 if ($reader.GetName(0) -cne 'BillCount') { continue }
                 $results += [pscustomobject]@{
@@ -103,8 +109,9 @@ ORDER BY b.backup_set_id DESC;
     if ($results.Count -ne 1 -or $results[0].SkippedRegisterBills -lt 0) { throw 'Missing verified Ada results.' }
     $counts = $results[0]
     if ($counts.Bills -eq 0 -and $counts.Cards -eq 0 -and $counts.WarehouseCodes -eq 0) {
-        return @{ backupSetId = [int]$backupId; evidence = @{ noEligibleBills=$true; backup=$true }; counts = $counts }
+        return @{ backupSetId = [int]$backupId; evidence = @{ noEligibleBills=$true; backup=$true }; counts = $counts; postedDocuments = @() }
     }
+    if ($postedDocuments.Count -ne $counts.Bills) { throw 'Document receipt differs from Ada readback.' }
     if ($counts.Bills -le 0 -or $counts.Cards -le 0 -or $counts.WarehouseCodes -le 0) {
         throw 'Inconsistent Ada posting totals.'
     }
@@ -113,5 +120,6 @@ ORDER BY b.backup_set_id DESC;
         backupSetId = [int]$backupId
         evidence = @{ warehouse=$true; stockCard=$true; saleStatus=$true; receiptSummary=$true; backup=$true }
         counts = $counts
+        postedDocuments = $postedDocuments
     }
 } finally { $connection.Dispose() }

@@ -106,7 +106,20 @@ test("004 queues a separate read-only Preview and returns the PowerShell receipt
     await authorize().expect(409);
     const closePreview = (await claim(false).expect(200)).body;
     assert.equal(closePreview.phase, "preview");
-    await complete(closePreview, { ...preview, processorConfigured: true }).expect(200);
+    const ready = [
+      { documentNumber: "S2612004001-1", documentType: "1", reason: "eligible" },
+      { documentNumber: "R2612004001-2", documentType: "9", reason: "eligible" },
+    ];
+    const waiting = [{ documentNumber: "S2612004002-3", documentType: "1", reason: "shift_open" }];
+    const review = [{ documentNumber: "S2612004002-4", documentType: "1", reason: "separate_tax_document" }];
+    const billScope = { ready, waiting, review };
+    const shaped = { ...preview, processorConfigured: true, billScope };
+    await complete(closePreview, { ...shaped, billScope: { ...billScope, waiting: ready } }).expect(422);
+    assert.deepEqual((await complete(closePreview, shaped).expect(200)).body.preview.billScope, billScope);
+    await authorize().expect(409);
+    await liveApp.post(closePath + "/recheck").set("X-Store-Close-Key", submitKey).send({}).expect(200);
+    const fresh = (await claim(false).expect(200)).body;
+    await complete(fresh, { ...shaped, billScope: { ready, waiting, review: [] } }).expect(200);
     await authorize().expect(200);
     await claim(false).expect(204);
     const running = (await claim(true).expect(200)).body;
@@ -117,8 +130,13 @@ test("004 queues a separate read-only Preview and returns the PowerShell receipt
       operations: { salesStock: true, receiptSummary: true, backup: true },
       evidence: { warehouse: true, stockCard: true, saleStatus: true, receiptSummary: true, backup: true },
       counts: { bills: 2, cardRows: 3, warehouseSkus: 2 },
+      postedDocuments: [
+        { documentNumber: ready[0].documentNumber, documentType: "1", total: "100.00", cardRows: 1 },
+        { documentNumber: ready[1].documentNumber, documentType: "9", total: "-25.00", cardRows: 2 },
+      ],
     };
     await complete(running, { ...receipt, backupSetId: 0 }).expect(422);
+    await complete(running, { ...receipt, postedDocuments: receipt.postedDocuments.slice(0, 1) }).expect(422);
     assert.equal((await complete(running, receipt).expect(200)).body.status, "completed");
     assert.deepEqual((await complete(running, receipt).expect(200)).body.result, receipt);
     await claim(true).expect(204);

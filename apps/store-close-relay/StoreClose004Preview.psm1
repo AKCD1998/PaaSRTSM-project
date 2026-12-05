@@ -1,4 +1,5 @@
 Set-StrictMode -Version 2.0
+Import-Module (Join-Path $PSScriptRoot 'StoreCloseParitySql.psm1') -ErrorAction Stop
 
 function Get-StoreClose004DateWindow {
     param([datetime]$BusinessDate, [ValidateSet('Gregorian','Buddhist')][string]$Calendar)
@@ -17,18 +18,30 @@ function Get-StoreClose004DateWindow {
 }
 
 function Get-StoreClose004ProcessorSql {
-    param([Parameter(Mandatory)][string]$TemplateFile)
+    param([Parameter(Mandatory)][string]$TemplateFile, [ValidateSet('001','004')][string]$Branch = '004')
 
     $sql = [IO.File]::ReadAllText($TemplateFile).Replace([string][char]13 + [char]10, [string][char]10)
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sql))).Replace('-', '')
     } finally { $sha.Dispose() }
-    if ($digest -ine '3C82EB3019D1E48E7BE14908753E2243EC63BDD1515F04583736AE23D739D74A') {
+    if ($digest -ine '70F0AA607FC133CD5CEB8BDFEF6D5BC7A647EF65021D32FD0D90A158DEE97244') {
         throw 'The reviewed 005 SQL template has changed.'
     }
-    # Only the fixed branch literals and its lock name change.
-    return $sql.Replace("'005'", "'004'").Replace('SC_StoreClose_005', 'SC_StoreClose_004').Replace('005/001', '004/001').Replace('branch 005 close', 'branch 004 close')
+    $sql = $sql.Replace("'005'", "'$Branch'").Replace('SC_StoreClose_005', "SC_StoreClose_$Branch").Replace('005/001', "$Branch/001").Replace('branch 005 close', "branch $Branch close")
+    if ($Branch -eq '001') {
+        # Ada Source_SQL 00.05.00 skips its sync log writes on databases without triggers.
+        # Confirm trigger visibility and absence in the SQL transaction before omitting either write.
+        $syncLog = @'
+IF OBJECT_ID(N'dbo.STP_SYNxAddLogChange', N'P') IS NOT NULL
+    EXEC dbo.STP_SYNxAddLogChange @WorkName,'{0}','{1}';
+ELSE IF USER_NAME() <> N'dbo' OR EXISTS (SELECT 1 FROM sys.triggers)
+    RAISERROR('Missing branch 001 AdaSync logger; cannot prove that the native logger would skip this step.',16,1);
+'@
+        $sql = $sql.Replace("EXEC dbo.STP_SYNxAddLogChange @WorkName,'1','0';", ($syncLog -f '1','0'))
+        $sql = $sql.Replace("EXEC dbo.STP_SYNxAddLogChange @WorkName,'0','1';", ($syncLog -f '0','1'))
+    }
+    return (Add-StoreCloseBillScope $sql)
 }
 
 function Invoke-StoreClose004Poll {
@@ -37,6 +50,7 @@ function Invoke-StoreClose004Poll {
         [Parameter(Mandatory)][scriptblock]$ReadPreview,
         [scriptblock]$RunApply,
         [scriptblock]$DeliverReceipt,
+        [ValidateSet('001','004')][string]$Branch = '004',
         [switch]$AllowApply
     )
 
@@ -48,13 +62,13 @@ function Invoke-StoreClose004Poll {
     $lease = [guid]::Empty
     $day = [datetime]::MinValue
     $culture = [Globalization.CultureInfo]::InvariantCulture
-    if ($job.branchCode -cne '004' -or $job.phase -cnotin @('preview', 'apply') -or
+    if ($job.branchCode -cne $Branch -or $job.phase -cnotin @('preview', 'apply') -or
         ($job.phase -ceq 'apply' -and !$AllowApply) -or
         ![guid]::TryParseExact($job.jobId, 'D', [ref]$id) -or
         ![guid]::TryParseExact($job.leaseId, 'D', [ref]$lease) -or
         ![datetime]::TryParseExact($job.businessDate, 'yyyy-MM-dd', $culture,
             [Globalization.DateTimeStyles]::None, [ref]$day)) {
-        throw 'Unexpected branch 004 Preview job or lease.'
+        throw "Unexpected branch $Branch Preview job or lease."
     }
 
     try {
@@ -68,12 +82,22 @@ function Invoke-StoreClose004Poll {
     }
 
     $completion = @{
-        branchCode = '004'; businessDate = $job.businessDate
+        branchCode = $Branch; businessDate = $job.businessDate
         phase = $job.phase; leaseId = $lease.ToString(); receipt = $receipt
     }
     if ($DeliverReceipt) { return & $DeliverReceipt $id $completion }
     & $SendRequest ('/{0}/complete' -f $id) $completion
 }
 
+function Assert-StoreClose001Layout([Data.SqlClient.SqlConnection]$Connection) {
+    $command = $Connection.CreateCommand()
+    try {
+        $command.CommandTimeout = 8
+        $command.CommandText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Check-StoreClose001Layout.sql'))
+        $issue = $command.ExecuteScalar()
+        if ($issue -and $issue -isnot [DBNull]) { throw "Branch 001 SQL layout check failed: $issue" }
+    } finally { $command.Dispose() }
+}
+
 Set-Alias -Name Invoke-StoreClose004PreviewPoll -Value Invoke-StoreClose004Poll
-Export-ModuleMember -Function Get-StoreClose004DateWindow, Get-StoreClose004ProcessorSql, Invoke-StoreClose004Poll -Alias Invoke-StoreClose004PreviewPoll
+Export-ModuleMember -Function Get-StoreClose004DateWindow, Get-StoreClose004ProcessorSql, Invoke-StoreClose004Poll, Assert-StoreClose001Layout -Alias Invoke-StoreClose004PreviewPoll

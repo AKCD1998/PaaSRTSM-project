@@ -5,11 +5,11 @@ const { randomUUID, timingSafeEqual } = require("node:crypto");
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fields = "job_id, business_date::text, phase, status, lease_until, preview_receipt, apply_receipt, prior_apply_receipts, updated_at";
-const readJson = express.json({ limit: "8kb" });
+const readJson = express.json({ limit: "512kb" });
 const operations = ["salesStock", "receiptSummary", "backup"];
 const evidence = ["warehouse", "stockCard", "saleStatus", "receiptSummary", "backup"];
 const safeApplyBlocks = ["processor_disabled", "processor_unverified", "business_date_changed",
-  "register_uploads_not_ready", "no_pending_receipts", "shifts_open"];
+  "register_uploads_not_ready", "no_pending_receipts", "shifts_open", "documents_need_review"];
 
 function validDate(value) {
   if (typeof value !== "string" || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
@@ -25,17 +25,85 @@ function matchesKey(actual, expected) {
 
 function publicJob(row, branchCode) {
   const expiredApply = row.phase === "apply" && row.status === "leased" && new Date(row.lease_until).getTime() <= Date.now();
+  let waitingFor;
+  if (branchCode === "001" && row.phase === "apply" && row.status === "queued") {
+    if (row.preview_receipt?.openRegisterCount > 0) waitingFor = "shifts_open";
+    else if (row.preview_receipt?.registerBillsAwaitingUpload > 0) waitingFor = "register_uploads_pending";
+  }
   return {
+    ...(waitingFor ? { waitingFor } : {}),
     jobId: row.job_id, branchCode, businessDate: row.business_date,
     phase: row.phase, status: expiredApply ? "needs_review" : row.status,
     preview: row.preview_receipt, result: row.apply_receipt, priorApplyReceipts: row.prior_apply_receipts, updatedAt: row.updated_at,
   };
 }
 
+const documentNumberPattern = /^[A-Za-z0-9_.\/-]{1,40}$/;
+const documentTypePattern = /^[A-Za-z0-9]{1,3}$/;
+const reviewReasons = [
+  "unsupported_document", "separate_tax_document", "partially_posted", "unverified_settings",
+  "unknown_customer", "customer_fields_differ", "duplicate_document", "no_effective_sale_line",
+  "unsupported_sale_line", "invalid_stock_item", "invalid_set_components", "existing_posting",
+];
+
+function normalizeBillScope(scope) {
+  const groups = {
+    ready: ["eligible"],
+    waiting: ["shift_open", "upload_pending"],
+    review: reviewReasons,
+  };
+  if (!scope || Object.keys(groups).some(group => !Array.isArray(scope[group]))) return null;
+  const seen = new Set();
+  const cleaned = {};
+  for (const [group, reasons] of Object.entries(groups)) {
+    cleaned[group] = [];
+    for (const row of scope[group]) {
+      if (!row || typeof row.documentNumber !== "string" || !documentNumberPattern.test(row.documentNumber) ||
+          typeof row.documentType !== "string" || !documentTypePattern.test(row.documentType) ||
+          !reasons.includes(row.reason)) return null;
+      const key = JSON.stringify([row.documentNumber, row.documentType]);
+      if (seen.has(key)) return null;
+      seen.add(key);
+      cleaned[group].push({ documentNumber: row.documentNumber, documentType: row.documentType, reason: row.reason });
+    }
+  }
+  return cleaned;
+}
+
+function normalizePostedDocuments(documents, counts) {
+  if (!Array.isArray(documents) || documents.length !== counts.bills) return null;
+  const seen = new Set();
+  const cleaned = [];
+  let reportedCards = 0;
+  for (const row of documents) {
+    if (!row || typeof row.documentNumber !== "string" || !documentNumberPattern.test(row.documentNumber) ||
+        !["1", "9"].includes(row.documentType) || typeof row.total !== "string" || !/^-?\d{1,17}\.\d{2}$/.test(row.total) ||
+        !Number.isSafeInteger(row.cardRows) || row.cardRows < 0 || seen.has(row.documentNumber)) return null;
+    seen.add(row.documentNumber);
+    reportedCards += row.cardRows;
+    cleaned.push({ documentNumber: row.documentNumber, documentType: row.documentType,
+      total: row.total, cardRows: row.cardRows });
+  }
+  return reportedCards === counts.cardRows ? cleaned : null;
+}
+
+function describeBillScope(billScope) {
+  return billScope ? {
+    billScope,
+    billCounts: Object.fromEntries(Object.entries(billScope).map(([group, rows]) => [group, rows.length])),
+    waitingByReason: {
+      shift_open: billScope.waiting.filter(row => row.reason === "shift_open").length,
+      upload_pending: billScope.waiting.filter(row => row.reason === "upload_pending").length,
+    },
+  } : {};
+}
+
 function normalizedReceipt(receipt, phase) {
   if (receipt?.status === "blocked" &&
       (phase === "preview" ? receipt.reason === "preview_unavailable" : safeApplyBlocks.includes(receipt.reason))) {
-    return { status: "blocked", reason: receipt.reason };
+    const billScope = Object.hasOwn(receipt, "billScope") ? normalizeBillScope(receipt.billScope) : undefined;
+    if (billScope === null || (receipt.reason === "documents_need_review" && !billScope?.review.length)) return null;
+    return { status: "blocked", reason: receipt.reason, ...describeBillScope(billScope) };
   }
   if (phase === "preview" && receipt?.status === "previewed") {
     const counts = ["activeDocuments", "markedDocuments", "unmarkedDocuments", "bufferedDocuments",
@@ -47,9 +115,11 @@ function normalizedReceipt(receipt, phase) {
         receipt.registerBillsNotReady > receipt.registerBillsAwaitingUpload ||
         receipt.registerBillsOpenShift > receipt.registerBillsNotReady ||
         typeof receipt.processorConfigured !== "boolean") return null;
+    const billScope = Object.hasOwn(receipt, "billScope") ? normalizeBillScope(receipt.billScope) : undefined;
+    if (billScope === null) return null;
     return {
       status: "previewed", processorConfigured: receipt.processorConfigured,
-      ...Object.fromEntries(counts.map(key => [key, receipt[key]])),
+      ...Object.fromEntries(counts.map(key => [key, receipt[key]])), ...describeBillScope(billScope),
     };
   }
   if (phase === "apply" && receipt?.status === "needs_review" &&
@@ -58,6 +128,9 @@ function normalizedReceipt(receipt, phase) {
   }
   if (phase === "apply" && receipt?.status === "completed") {
     const counts = ["bills", "cardRows", "warehouseSkus"];
+    const documents = Object.hasOwn(receipt, "postedDocuments")
+      ? normalizePostedDocuments(receipt.postedDocuments, receipt.counts ?? {}) : undefined;
+    if (documents === null) return null;
     const hasSkippedCount = Object.hasOwn(receipt, "registerBillsSkipped");
     if (hasSkippedCount && (!Number.isSafeInteger(receipt.registerBillsSkipped) || receipt.registerBillsSkipped < 0)) return null;
     if (hasSkippedCount && counts.every(key => receipt.counts?.[key] === 0) &&
@@ -70,6 +143,7 @@ function normalizedReceipt(receipt, phase) {
         operations: { salesStock: "no_eligible_bills", receiptSummary: "no_eligible_bills", backup: true },
         evidence: { backup: true, noEligibleBills: true },
         counts: { bills: 0, cardRows: 0, warehouseSkus: 0 },
+        ...(documents ? { postedDocuments: documents } : {}),
       };
     }
     if (!operations.every(key => receipt.operations?.[key] === true) ||
@@ -82,6 +156,7 @@ function normalizedReceipt(receipt, phase) {
       operations: Object.fromEntries(operations.map(key => [key, true])),
       evidence: Object.fromEntries(evidence.map(key => [key, true])),
       counts: Object.fromEntries(counts.map(key => [key, receipt.counts[key]])),
+      ...(documents ? { postedDocuments: documents } : {}),
     };
   }
   return null;
@@ -164,16 +239,20 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
        WHERE job_id=$1 AND phase='preview' AND status='previewed'
          AND preview_receipt->'processorConfigured'='true'::jsonb
          AND preview_receipt->'bufferedDocuments'='0'::jsonb
-         AND (NOT $2::boolean OR (preview_receipt->'openRegisterCount'='0'::jsonb
-           AND preview_receipt->'registerBillsOpenShift'='0'::jsonb))
-         AND (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
-           OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
-             AND ((preview_receipt->>'unmarkedDocuments')::numeric +
-                  (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))
+         AND COALESCE(jsonb_array_length(preview_receipt->'billScope'->'review'),0)=0
+         AND (($2::boolean AND preview_receipt ? 'openRegisterCount') OR
+           (NOT $2::boolean AND
+             (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
+              OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
+                AND ((preview_receipt->>'unmarkedDocuments')::numeric +
+                     (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))))
          AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date RETURNING ${fields}`,
       [req.params.id, requireClosedShifts],
     );
-    if (queued.rowCount) return res.json(showJob(queued.rows[0]));
+    if (queued.rowCount) {
+      const job = showJob(queued.rows[0]);
+      return res.status(job.waitingFor ? 202 : 200).json(job);
+    }
     const existing = await db.query(
       `SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1 AND phase='apply'`, [req.params.id],
     );
