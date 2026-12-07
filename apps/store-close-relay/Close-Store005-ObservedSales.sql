@@ -23,9 +23,6 @@ BEGIN TRY
   IF EXISTS (SELECT 1 FROM dbo.TCNTLockDoc WITH(UPDLOCK,HOLDLOCK)
              WHERE FTLokDocNo='PA' AND FTLokDocType='0' AND FTLokModule='Process All Document')
     RAISERROR('Ada already has a Process All lock.',16,1);
-  IF @branch='001' AND EXISTS (SELECT 1 FROM dbo.TPSTLogInSub WITH(UPDLOCK,HOLDLOCK)
-      WHERE FTPosCode IN ('001','002') AND FTLogStatus='1' AND FTLogStaPrc='1')
-    RAISERROR('Branch 001 requires all shifts to be closed.',16,1);
   INSERT dbo.TCNTLockDoc
     (FTLokDocNo,FTLokDocType,FTLokModule,FTUsrCode,FTLokHwName,FDLokDate,FTLokTblName,FTLokAppName)
     VALUES ('PA','0','Process All Document',@Operator,@WorkName,@startTime,'','AdaPos');

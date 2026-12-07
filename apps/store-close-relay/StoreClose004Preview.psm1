@@ -25,7 +25,7 @@ function Get-StoreClose004ProcessorSql {
     try {
         $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sql))).Replace('-', '')
     } finally { $sha.Dispose() }
-    if ($digest -ine '70F0AA607FC133CD5CEB8BDFEF6D5BC7A647EF65021D32FD0D90A158DEE97244') {
+    if ($digest -ine '40DA246CB2446400BF46395FA4E20B6EEEF76C19D268A2DA88DB6A287ADFC675') {
         throw 'The reviewed 005 SQL template has changed.'
     }
     $sql = $sql.Replace("'005'", "'$Branch'").Replace('SC_StoreClose_005', "SC_StoreClose_$Branch").Replace('005/001', "$Branch/001").Replace('branch 005 close', "branch $Branch close")

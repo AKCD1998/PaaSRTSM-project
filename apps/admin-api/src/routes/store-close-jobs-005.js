@@ -25,13 +25,9 @@ function matchesKey(actual, expected) {
 
 function publicJob(row, branchCode) {
   const expiredApply = row.phase === "apply" && row.status === "leased" && new Date(row.lease_until).getTime() <= Date.now();
-  let waitingFor;
-  if (branchCode === "001" && row.phase === "apply" && row.status === "queued") {
-    if (row.preview_receipt?.openRegisterCount > 0) waitingFor = "shifts_open";
-    else if (row.preview_receipt?.registerBillsNotReady > 0) waitingFor = "register_uploads_pending";
-  }
+  const completedWithHeldBills = row.status === "completed" && row.apply_receipt?.registerBillsSkipped > 0;
   return {
-    ...(waitingFor ? { waitingFor } : {}),
+    ...(completedWithHeldBills ? { completionScope: "ready_bills_only" } : {}),
     jobId: row.job_id, branchCode, businessDate: row.business_date,
     phase: row.phase, status: expiredApply ? "needs_review" : row.status,
     preview: row.preview_receipt, result: row.apply_receipt, priorApplyReceipts: row.prior_apply_receipts, updatedAt: row.updated_at,
@@ -162,7 +158,7 @@ function normalizedReceipt(receipt, phase) {
   return null;
 }
 
-function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiverKey, enabled, applyEnabled, requireClosedShifts = false }) {
+function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiverKey, enabled, applyEnabled }) {
   const router = express.Router();
   const showJob = row => publicJob(row, branchCode);
   const authorize = key => (req, res, next) => {
@@ -199,10 +195,10 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
     return res.json(showJob(existing.rows[0]));
   }));
 
-  if (requireClosedShifts) {
+  if (branchCode === "001") {
     router.get("/readiness", receiver, send(async (_req, res) => {
       await db.query('SELECT job_id FROM ' + jobsTable + ' LIMIT 0');
-      res.json({ branchCode, applyEnabled, requireClosedShifts });
+      res.json({ branchCode, applyEnabled, requireClosedShifts: false });
     }));
   }
 
@@ -240,19 +236,14 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
          AND preview_receipt->'processorConfigured'='true'::jsonb
          AND preview_receipt->'bufferedDocuments'='0'::jsonb
          AND COALESCE(jsonb_array_length(preview_receipt->'billScope'->'review'),0)=0
-         AND (($2::boolean AND preview_receipt ? 'openRegisterCount') OR
-           (NOT $2::boolean AND
-             (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
+         AND (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
               OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
                 AND ((preview_receipt->>'unmarkedDocuments')::numeric +
-                     (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))))
+                     (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))
          AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date RETURNING ${fields}`,
-      [req.params.id, requireClosedShifts],
+      [req.params.id],
     );
-    if (queued.rowCount) {
-      const job = showJob(queued.rows[0]);
-      return res.status(job.waitingFor ? 202 : 200).json(job);
-    }
+    if (queued.rowCount) return res.json(showJob(queued.rows[0]));
     const existing = await db.query(
       `SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1 AND phase='apply'`, [req.params.id],
     );
@@ -289,14 +280,15 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
         !validDate(businessDate) || !["preview", "apply"].includes(phase)) {
       return res.status(400).json({ error: "Invalid job or lease identity" });
     }
-    if ((branchCode === "004" || requireClosedShifts) && phase === "preview" && receipt?.status === "previewed" &&
+    if ((branchCode === "004" || branchCode === "001") && phase === "preview" && receipt?.status === "previewed" &&
         (!Object.hasOwn(receipt, "registerBillsOpenShift") ||
-          (requireClosedShifts && !Object.hasOwn(receipt, "openRegisterCount")) ||
+          (branchCode === "001" && !Object.hasOwn(receipt, "openRegisterCount")) ||
           (!applyEnabled && receipt.processorConfigured === true))) {
       return res.status(422).json({ error: "Branch " + branchCode + " preview does not match the configured receiver" });
     }
-    if (requireClosedShifts && phase === "apply" && receipt?.status === "completed" && receipt.registerBillsSkipped !== 0) {
-      return res.status(422).json({ error: "A completed branch 001 job cannot have skipped bills" });
+    if (branchCode === "001" && phase === "apply" && receipt?.status === "completed" &&
+        !Object.hasOwn(receipt, "registerBillsSkipped")) {
+      return res.status(422).json({ error: "Branch 001 Apply must report the number of skipped bills" });
     }
     const verified = normalizedReceipt(receipt, phase);
     if (!verified) return res.status(422).json({ error: "Incomplete store-close receipt" });
@@ -368,7 +360,7 @@ function createStoreClose001Router({ config, db }) {
     !otherKeys.includes(submitKey) && !otherKeys.includes(receiverKey);
   return createStoreCloseRouter({
     db, branchCode: "001", jobsTable: "ingest.store_close_jobs_001", submitKey, receiverKey, enabled,
-    applyEnabled: enabled && config.storeClose001ApplyEnabled === true, requireClosedShifts: true,
+    applyEnabled: enabled && config.storeClose001ApplyEnabled === true,
   });
 }
 
