@@ -11,7 +11,6 @@ param(
     [datetime]$BusinessDate = [datetime]::Today,
     [switch]$EnableApply,
     [switch]$CompactPreview,
-    [switch]$RequireClosedShifts,
     [ValidatePattern('^[A-Za-z0-9_.-]{1,20}$')][string]$Operator,
     [string]$StateDirectory = (Join-Path $PSScriptRoot 'state')
 )
@@ -21,9 +20,6 @@ Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot 'StoreCloseParitySql.psm1') -ErrorAction Stop
 $machine = if ($Branch -eq '001') { 'SC_001' } else { 'SERVER004' }
 if ([Environment]::MachineName -ine $machine) { throw "Run this script locally on $machine." }
-if ($Branch -eq '001' -and $EnableApply -and !$RequireClosedShifts) {
-    throw 'Branch 001 Apply requires all POS shifts to be closed.'
-}
 if ($CompactPreview -and ($Branch -cne '001' -or $EnableApply)) {
     throw 'Compact receipts are only supported during the branch 001 read-only rollout.'
 }
@@ -222,9 +218,6 @@ try {
             return @{ status = 'blocked'; reason = 'business_date_changed' }
         }
         $fresh = Read-Ada004 -Day $day
-        if ($Branch -eq '001' -and $fresh.openRegisterCount -gt 0) {
-            return @{ status = 'blocked'; reason = 'shifts_open' }
-        }
         if ($fresh.registerBillsNotReady -ne $fresh.registerBillsOpenShift -or $fresh.bufferedDocuments -gt 0) {
             return @{ status = 'blocked'; reason = 'register_uploads_not_ready' }
         }
@@ -232,9 +225,7 @@ try {
             return @{ status = 'blocked'; reason = 'documents_need_review'; billScope = $fresh.billScope }
         }
         $options = @{ Branch=$Branch; BusinessDate=$day; Operator=$Operator }
-        if ($RequireClosedShifts) { $options.RequireClosedShifts = $true }
         $result = & $processor @options
-        if ($Branch -eq '001' -and $result.ContainsKey('status') -and $result.status -eq 'blocked') { return $result }
         $operation = if ($result.counts.Bills -eq 0) { 'no_eligible_bills' } else { $true }
         return @{
             status = 'completed'; backupSetId = $result.backupSetId
@@ -248,20 +239,6 @@ try {
         }
     }
     $allowApply = $EnableApply.IsPresent
-    if ($Branch -eq '001' -and $allowApply) {
-        $today = [datetimeoffset]::UtcNow.ToOffset([timespan]::FromHours(7)).Date
-        $current = Read-Ada004 -Day $today
-        $allowApply = $current.openRegisterCount -eq 0 -and
-            $current.registerBillsNotReady -eq 0 -and $current.bufferedDocuments -eq 0
-        if (!$allowApply) {
-            $preflight = @{
-                status='waiting_for_registers'; branch='001'; businessDate=$today.ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
-                openRegisterCount=$current.openRegisterCount; uploadsNotReady=$current.registerBillsNotReady
-                bufferedDocuments=$current.bufferedDocuments
-            }
-            Write-Verbose ($preflight | ConvertTo-Json -Compress)
-        }
-    }
     Invoke-StoreClose004Poll -Branch $Branch -SendRequest $send -ReadPreview { param($day) Read-Ada004 -Day $day } `
         -RunApply $apply -DeliverReceipt $deliver -AllowApply:$allowApply | ConvertTo-Json -Depth 8 -Compress
 } finally {
