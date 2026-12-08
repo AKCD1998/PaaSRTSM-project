@@ -1,0 +1,88 @@
+"use strict";
+
+const { createHash, createHmac, timingSafeEqual } = require("node:crypto");
+const express = require("express");
+const { AppointmentError, UNAVAILABLE, createBossAppointmentsService } = require("../services/bossAppointments");
+const { scpdaClientIp: getClientIp } = require("../services/scpdaClientIp");
+
+const TOKEN = /^[A-Za-z0-9_-]{43,128}$/;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function createBossAppointmentsRouter({ config, db }) {
+  const token = config.bossAppointmentsOwnerToken;
+  if (!db || !token || !TOKEN.test(token)) return null;
+
+  const service = createBossAppointmentsService(db);
+  const ownerDigest = createHash("sha256").update(token).digest();
+  const router = express.Router();
+  const owner = express.Router();
+  const parseJson = express.json({ limit: "32kb" });
+  const run = (handler) => (req, res, next) => handler(req, res, next).catch(next);
+  const notFound = (_req, res) => res.status(404).json({ error: "ไม่พบรายการ" });
+  const requireJson = (req, res, next) => {
+    if (!req.is("application/json")) return res.status(415).json({ error: "ต้องส่งข้อมูลแบบ JSON" });
+    return parseJson(req, res, next);
+  };
+
+  router.use((_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+  });
+  router.get("/", run(async (_req, res) => res.json(await service.settings())));
+  router.get("/slots", run(async (req, res) => res.json(await service.slots(req.query.date))));
+  const bookingRateLimit = run(async (req, res, next) => {
+    // Reuse the shared service's Render/Cloudflare address resolution.
+    const clientHash = createHmac("sha256", token).update(`booking-ip:${getClientIp(req)}`).digest("hex");
+    if (!await service.recordAttempt(clientHash)) {
+      return res.set("Retry-After", "60").status(429).json({ error: "ส่งแบบฟอร์มบ่อยเกินไป กรุณารอประมาณ 1 นาที" });
+    }
+    return next();
+  });
+  router.post("/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
+    return res.status(201).json(await service.reserve(req.body));
+  }));
+
+  owner.use((req, res, next) => {
+    // Admin/staff web accounts can share a password by role; use a separate owner credential.
+    const header = req.get("Authorization") || "";
+    const match = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(header);
+    if (!match || !timingSafeEqual(ownerDigest, createHash("sha256").update(match[1]).digest())) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    next();
+  });
+  owner.param("id", (req, res, next, id) => UUID.test(id) ? next() : notFound(req, res));
+  owner.get("/settings", run(async (_req, res) => res.json(await service.settings(true))));
+  owner.patch("/settings", requireJson, run(async (req, res) => res.json(await service.updateSettings(req.body))));
+  owner.get("/calendar", run(async (req, res) => res.json(await service.calendar(req.query.from, req.query.until))));
+  owner.post("/bookings/:id/cancel", run(async (req, res) => {
+    if (!await service.cancel(req.params.id)) return notFound(req, res);
+    return res.sendStatus(204);
+  }));
+  owner.post("/blocks", requireJson, run(async (req, res) => res.status(201).json(await service.addBlock(req.body))));
+  owner.put("/blocks/:id", requireJson, run(async (req, res) => {
+    const block = await service.updateBlock(req.params.id, req.body);
+    return block ? res.json(block) : notFound(req, res);
+  }));
+  owner.delete("/blocks/:id", run(async (req, res) => {
+    if (!await service.removeBlock(req.params.id)) return notFound(req, res);
+    return res.sendStatus(204);
+  }));
+  router.use("/owner", owner);
+
+  router.use(notFound);
+  router.use((error, req, res, _next) => {
+    if (error instanceof AppointmentError) return res.status(error.status).json({ error: error.message });
+    if (error.constraint === "boss_active_booking_start") return res.status(409).json({ error: UNAVAILABLE });
+    if (error.type === "entity.too.large") return res.status(413).json({ error: "ข้อมูลมีขนาดใหญ่เกินไป" });
+    if (error.status >= 400 && error.status < 500) {
+      return res.status(error.status).json({ error: "รูปแบบข้อมูลไม่ถูกต้อง" });
+    }
+    const code = /^[A-Z0-9]{5}$/.test(error.code) ? error.code : "unknown";
+    console.error(`[boss-appointments:${req.requestId}] ${code}`);
+    return res.status(503).json({ error: "ระบบนัดหมายยังไม่พร้อม กรุณาลองใหม่ภายหลัง" });
+  });
+  return router;
+}
+
+module.exports = { createBossAppointmentsRouter };

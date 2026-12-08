@@ -200,6 +200,8 @@ function loadConfig(env = process.env) {
     cipdataSupabaseUrl: env.CIPDATA_SUPABASE_URL || "",
     cipdataSupabaseServiceRoleKey: env.CIPDATA_SUPABASE_SERVICE_ROLE_KEY || "",
     authJwtSecret: env.AUTH_JWT_SECRET || "",
+    bossAppointmentsDatabaseUrl: env.BOSS_APPOINTMENTS_DATABASE_URL || "",
+    bossAppointmentsOwnerToken: env.BOSS_APPOINTMENTS_OWNER_TOKEN || "",
     cookieName: env.COOKIE_NAME || "admin_session",
     cookieSecure,
     cookieSameSite,

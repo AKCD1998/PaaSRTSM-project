@@ -1,0 +1,39 @@
+# Boss appointments API
+
+Base: `/api/boss-appointments` on `admin-api`. This is the backend for นัดพบหัวหน้า. All dates and times are Bangkok local time. Slots are 30 minutes long and can be booked today through 30 calendar days ahead. The calendar starts closed with no weekly hours.
+
+## Public routes
+
+| Request | Response |
+| --- | --- |
+| `GET /` | `accepting`, `first_date`, `last_date`, and `timezone` |
+| `GET /slots?date=YYYY-MM-DD` | `{ "times": ["09:00", "09:30"] }` |
+| `POST /bookings` | Send JSON `{ date, time, name, company, phone }`; returns `201` with `{ date, start, end }` only |
+
+The booking endpoints return `403` when closed, `409` when a slot is taken, and `429` when the booking attempt limit is reached. The API does not send email or SMS.
+
+## Owner routes
+
+All `/owner` routes require `Authorization: Bearer <owner token>`. Use a separate owner credential because the existing staff/admin credentials may be shared by role. Keep the token out of browser bundles, URLs, logs, and public configuration.
+
+| Request | Body or response |
+| --- | --- |
+| `GET /owner/settings` | Public status plus `weekly_hours` |
+| `PATCH /owner/settings` | `accepting` and/or `weekly_hours`. Each period is `{ weekday, start, end }`; Monday is `1`, Sunday is `7`. Times are `HH:mm`, with `24:00` allowed as an end. Separate periods represent breaks. |
+| `GET /owner/calendar?from=YYYY-MM-DD&until=YYYY-MM-DD` | Active `bookings` with contact details and active `blocks`. `until` is exclusive; at most 93 days. |
+| `POST /owner/bookings/:id/cancel` | Cancels the booking and releases the slot. |
+| `POST /owner/blocks`, `PUT /owner/blocks/:id` | `{ start, end }` as `YYYY-MM-DDTHH:mm`; blocks can span multiple days. Existing bookings are kept. |
+| `DELETE /owner/blocks/:id` | Marks a block removed. |
+
+## Deployment
+
+Use a logical database named `boss_appointments` on the existing Render Postgres instance, with a dedicated login named `boss_appointments_app`. It shares instance capacity and maintenance with the primary database. Do not use or edit the shared `DATABASE_URL`.
+
+1. Check that the database and role names are unused. Using the instance administrator, create the database with `CREATE DATABASE boss_appointments TEMPLATE template0` and create `boss_appointments_app` as a login with no role memberships or administration privileges. Set its password securely (for example with `\password boss_appointments_app` in `psql`).
+2. As the database owner, connect to the **new database** and apply [`001_init.sql`](../apps/admin-api/sql/boss-appointments/001_init.sql) via `psql -X -v ON_ERROR_STOP=1 -f apps/admin-api/sql/boss-appointments/001_init.sql`. The SQL refuses other databases. It grants the app login only the permissions needed by these routes. The shared `npm run db:migrate` does not discover this file.
+3. Before enabling the login in the service, verify it cannot read or change existing business data even through permissions granted to `PUBLIC` in the old database, including elevated functions. PostgreSQL roles are instance-wide; a separate database alone does not remove privileges granted to `PUBLIC`. If there are conflicting grants, stop for review rather than editing the old database.
+4. Verify both keys are absent from the service and any linked environment groups. Add only `BOSS_APPOINTMENTS_DATABASE_URL` (the new login and database, using Render's internal URL with `sslmode=require`) and `BOSS_APPOINTMENTS_OWNER_TOKEN` (a new 32-byte random token encoded as base64url). Verify the client address used for rate limiting behind Render's proxy before opening booking.
+
+The API stays unmounted unless both keys are valid. It never falls back to the shared database. It does not import or change the local Easy!Appointments prototype. The normal Render deployment still runs the shared migration command; verify it has no pending migrations or ledger repairs before merging or deploying this feature.
+
+The static frontend is served at `https://sc-boss-appointments.onrender.com`. Browser access from this origin is limited to the appointment API, without cookies. Do not expose the owner token to the public booking page.
