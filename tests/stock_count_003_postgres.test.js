@@ -45,7 +45,7 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
       "105_add_stock_count_and_store_close_jobs_003.sql", "105_add_stock_count_and_store_close_jobs_003.sql"]) {
       await db.query(readFileSync(join(__dirname, "../migrations", migration), "utf8"));
     }
-    await db.query("TRUNCATE ingest.stock_count_jobs_003, ingest.store_close_jobs_003, ingest.stock_count_snapshots, ingest.sync_runs");
+    await db.query("TRUNCATE ingest.stock_count_jobs_003, ingest.store_close_jobs_003, ingest.stock_count_catalog_003, ingest.stock_count_snapshots, ingest.sync_runs");
     const { rows: [{ day }] } = await db.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date::text AS day");
     const app = request(createApp({ db, config }).app);
     const close = (route, key = closeSubmit) => app.post(closePath + route).set("X-Store-Close-Key", key);
@@ -75,7 +75,7 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
       await db.query("INSERT INTO ingest.sync_runs VALUES($1,'003','adapos_sync','adapos_branch_003','success','applied'," +
         "now()-($2::int * interval '1 minute'),now()-($2::int * interval '1 minute'))", [id, minutesAgo]);
       const rows = [{ stockCode: "IC-000001", productCode: "IC-000001", barcode: "8850123456789",
-        name: "Test item", unit: "box", category: "ปกติ", subtype: "Test class", quantity: qty, unknownMovementCount: 0 }];
+        name: "ปกติ Test item", unit: "box", category: "สามัญ", subtype: "Test class", quantity: qty, unknownMovementCount: 0 }];
       await app.post("/api/sync/stock-count-snapshots-003").set("X-Stock-Count-Upload-Key", uploadKey).send({
         syncRunId: id, source: "ada_stock_card", machine: "POSSRV", instance: "SQLEXPRESS", database: "AdaAcc",
         branchCode: "003", warehouseCode: "001", countMonth: "2026-12", capturedAt, sourceRowCount: rows.length, rows,
@@ -83,6 +83,15 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
     };
 
     await upload("1001", "10", 90);
+    const snapshot = () => app.get(countPath + "/snapshot/1001").set("X-Stock-Count-Job-Key", countSubmit);
+    assert.deepEqual((await snapshot().expect(200)).body.rows[0].reviewReasons, ["category"]);
+    const correction = { productCode: "IC-000001", barcode: "8850123456789", category: "ปกติ", subtype: "Confirmed type" };
+    const confirmCatalog = changes => count("/snapshot/1001/confirm-catalog").send({ confirmed: true, corrections: changes });
+    await confirmCatalog([{ ...correction, barcode: "wrong" }]).expect(422);
+    await confirmCatalog([correction]).expect(201);
+    await confirmCatalog([correction]).expect(200);
+    await confirmCatalog([{ ...correction, category: "เภสัช" }]).expect(409);
+    assert.equal((await snapshot().expect(200)).body.summary.reviewCount, 0);
     const { body: issued } = await app.get(countPath + "/snapshot/1001?format=xlsx&category=normal")
       .set("X-Stock-Count-Job-Key", countSubmit).buffer(true).parse((res, done) => {
         const chunks = [];
@@ -95,6 +104,7 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
     assert.match(sheet.A1.v, /ยอดระบบ ณ/u);
     assert.doesNotMatch(sheet.A1.v, /1001/);
     assert.equal(sheet.F3.v, 10);
+    assert.equal(sheet.G3.v, "Confirmed type");
     XLSX.utils.sheet_add_aoa(sheet, [[8]], { origin: "H3" });
     const reviewed = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
     await count("?runId=1001", countReceiver).set("Content-Type", fileType).send(reviewed).expect(401);

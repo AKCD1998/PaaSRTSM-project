@@ -137,11 +137,30 @@ function createStockCountBranchRouter({
   const read = express.json({ limit: "64kb" });
   const select = "SELECT " + fields + " FROM " + table;
   const getJob = async id => (await db.query(select + " WHERE job_id=$1", [id])).rows[0];
-  const getSnapshot = async id => (await db.query(
+  const getRawSnapshot = async id => (await db.query(
     "SELECT sync_run_id::text,branch_code,warehouse_code,count_month,captured_at,summary,rows " +
     "FROM ingest.stock_count_snapshots WHERE sync_run_id=$1 AND branch_code=$3 AND warehouse_code='001' AND count_month=$2",
     [id, scope.event, scope.branch],
   )).rows[0];
+  async function getSnapshot(id) {
+    const snapshot = await getRawSnapshot(id);
+    if (!snapshot || scope.branch !== "003") return snapshot;
+    const approved = (await db.query(
+      "SELECT corrections,confirmed_at FROM ingest.stock_count_catalog_003 WHERE sync_run_id=$1", [id],
+    )).rows[0];
+    if (!approved) return snapshot;
+    const counts = Object.fromEntries(Object.values(categories).map(label => [label, 0]));
+    let reviewCount = 0;
+    const rows = snapshot.rows.map(row => {
+      const correction = approved.corrections[rowKey(row.productCode, row.barcode)];
+      const effective = correction ? { ...row, ...correction, reviewReasons: row.reviewReasons.filter(reason => reason !== "category") } : row;
+      if (effective.reviewReasons.length) reviewCount++;
+      else counts[effective.category]++;
+      return effective;
+    });
+    return { ...snapshot, rows, summary: { ...snapshot.summary, categories: counts, reviewCount },
+      catalogConfirmedAt: approved.confirmed_at };
+  }
   async function enqueue(res, payload, fileHash) {
     const result = await db.query(
       "INSERT INTO " + table + " (job_id,source_sha256,payload) VALUES ($1,$2,$3::jsonb) " +
@@ -158,6 +177,44 @@ function createStockCountBranchRouter({
   }
 
   router.param("id", (req, res, next, id) => uuid.test(id) ? next() : res.status(400).json({ error: "Invalid job ID" }));
+  if (scope.branch === "003") {
+    router.post("/snapshot/:runId/confirm-catalog", submit, express.json({ limit: "700kb" }), wrap(async (req, res) => {
+      const { confirmed, corrections } = req.body ?? {};
+      if (!runPattern.test(req.params.runId) || confirmed !== true || !Array.isArray(corrections) ||
+          !corrections.length || corrections.length > 5000) {
+        return res.status(400).json({ error: "A snapshot and an explicitly confirmed catalog are required" });
+      }
+      const snapshot = await getRawSnapshot(req.params.runId);
+      if (!snapshot) return res.sendStatus(404);
+      const source = new Map(snapshot.rows.map(row => [rowKey(row.productCode, row.barcode), row]));
+      const updates = {};
+      for (const item of corrections) {
+        const { productCode, barcode, category, subtype } = item ?? {};
+        const key = rowKey(productCode, barcode);
+        const row = source.get(key);
+        if (!row || Object.hasOwn(updates, key) || row.reviewReasons.some(reason => reason !== "category") ||
+            !Object.values(categories).includes(category) ||
+            (subtype !== undefined && subtype !== null && (typeof subtype !== "string" || subtype.length > 160))) {
+          return res.status(422).json({ error: "Catalog correction does not match a publishable product by code and barcode" });
+        }
+        updates[key] = { category, subtype: subtype === undefined ? row.subtype : subtype?.trim() || null };
+      }
+      const result = await db.query(
+        "INSERT INTO ingest.stock_count_catalog_003(sync_run_id,corrections) " +
+        "SELECT $1::bigint,$2::jsonb WHERE NOT EXISTS (SELECT 1 FROM ingest.stock_count_jobs_003 " +
+        "WHERE payload->>'kind'='count' AND payload->>'syncRunId'=$1::bigint::text AND COALESCE(payload->>'pilot','false')='false') " +
+        "ON CONFLICT (sync_run_id) DO NOTHING",
+        [snapshot.sync_run_id, JSON.stringify(updates)],
+      );
+      const approved = await db.query(
+        "SELECT confirmed_at FROM ingest.stock_count_catalog_003 WHERE sync_run_id=$1 AND corrections=$2::jsonb",
+        [snapshot.sync_run_id, JSON.stringify(updates)],
+      );
+      if (!approved.rowCount) return res.status(409).json({ error: "The catalog is frozen for this snapshot" });
+      return res.status(result.rowCount ? 201 : 200).json({ syncRunId: snapshot.sync_run_id,
+        confirmedAt: approved.rows[0].confirmed_at, correctedRows: corrections.length });
+    }));
+  }
   router.get("/snapshot/:runId", submit, wrap(async (req, res) => {
     if (!runPattern.test(req.params.runId)) return res.sendStatus(400);
     const snapshot = await getSnapshot(req.params.runId);

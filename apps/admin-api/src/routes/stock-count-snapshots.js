@@ -94,7 +94,8 @@ function parseSnapshot(body, branchCode, machine) {
     const reviewReasons = [];
     if (row.quantity === null || row.unknownMovementCount > 0) reviewReasons.push("quantity");
     if (!row.productCode || !row.barcode || !row.name || !row.unit) reviewReasons.push("product");
-    if (!categories.includes(row.category)) reviewReasons.push("category");
+    const prefix = branchCode === "003" && row.name?.match(/^(สามัญ|ปกติ|เภสัช)\s+/u)?.[1];
+    if (!categories.includes(row.category) || (prefix && prefix !== row.category)) reviewReasons.push("category");
     if (reviewReasons.length) summary.reviewCount++;
     else counts[row.category]++;
     if (row.quantity?.startsWith("-")) summary.negativeCount++;
