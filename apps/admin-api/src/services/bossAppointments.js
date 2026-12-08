@@ -1,0 +1,292 @@
+"use strict";
+
+const SLOT_MINUTES = 30;
+const BOOKING_DAYS = 30;
+const CLOSED = "ปิดรับนัดชั่วคราว กรุณากลับมาตรวจสอบอีกครั้ง";
+const UNAVAILABLE = "เวลานี้ไม่ว่างแล้ว กรุณาเลือกเวลาใหม่";
+const DATE_PATTERN = /^[1-9]\d{3}-\d{2}-\d{2}$/;
+const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+class AppointmentError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function dateOnly(value) {
+  if (typeof value === "string" && DATE_PATTERN.test(value)) {
+    const date = new Date(`${value}T00:00:00Z`);
+    if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value) return date;
+  }
+  throw new AppointmentError(400, "กรุณาระบุวันที่ให้ถูกต้อง");
+}
+
+function localDateTime(value) {
+  if (typeof value !== "string" || value.length !== 16 || value[10] !== "T" ||
+      !TIME_PATTERN.test(value.slice(11))) {
+    throw new AppointmentError(400, "กรุณาระบุวันและเวลาให้ถูกต้อง");
+  }
+  dateOnly(value.slice(0, 10));
+  return value;
+}
+
+function contactText(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!/^[^<>\p{C}]{1,100}$/u.test(text) || !/[\p{L}\p{N}]/u.test(text)) {
+    throw new AppointmentError(400, "กรุณาตรวจสอบชื่อและบริษัท");
+  }
+  return text;
+}
+
+function weeklyHours(value) {
+  if (!Array.isArray(value) || value.length > 48 * 7) {
+    throw new AppointmentError(400, "กรุณาระบุเวลารับนัดประจำสัปดาห์ให้ถูกต้อง");
+  }
+  const hours = value.map((period) => {
+    const { weekday, start, end } = period || {};
+    if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7 ||
+        typeof start !== "string" || !TIME_PATTERN.test(start) ||
+        typeof end !== "string" || !(TIME_PATTERN.test(end) || end === "24:00")) {
+      throw new AppointmentError(400, "กรุณาระบุเวลารับนัดประจำสัปดาห์ให้ถูกต้อง");
+    }
+    const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    if (minutes(end) - minutes(start) < SLOT_MINUTES) {
+      throw new AppointmentError(400, "แต่ละช่วงรับนัดต้องยาวอย่างน้อย 30 นาที");
+    }
+    return { weekday, start, end };
+  }).sort((a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start));
+
+  if (hours.some((period, index) => index > 0 &&
+      period.weekday === hours[index - 1].weekday && period.start < hours[index - 1].end)) {
+    throw new AppointmentError(400, "ช่วงเวลารับนัดซ้อนกัน");
+  }
+  return hours;
+}
+
+function blockRange(body) {
+  const start = localDateTime(body?.start);
+  const end = localDateTime(body?.end);
+  if (end <= start) throw new AppointmentError(400, "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มต้น");
+  return [start, end];
+}
+
+const settingsSql = `
+  SELECT accepting, weekly_hours,
+         to_char(bangkok_now, 'YYYY-MM-DD') AS first_date,
+         to_char(bangkok_now::date + $1::integer, 'YYYY-MM-DD') AS last_date
+  FROM boss_appointments.settings
+  CROSS JOIN (SELECT statement_timestamp() AT TIME ZONE 'Asia/Bangkok' AS bangkok_now) clock
+  WHERE singleton
+`;
+
+async function availability(db, date) {
+  const result = await db.query(`
+    WITH settings AS (${settingsSql})
+    SELECT settings.accepting, settings.first_date, settings.last_date,
+           ARRAY(
+             SELECT to_char(slot.start, 'HH24:MI')
+             FROM jsonb_to_recordset(settings.weekly_hours) AS period(weekday int, start time, "end" time)
+             CROSS JOIN LATERAL generate_series(
+               $2::date + period.start,
+               $2::date + period."end" - interval '30 minutes',
+               interval '30 minutes'
+             ) AS slot(start)
+             WHERE period.weekday = extract(isodow FROM $2::date)
+               AND slot.start > statement_timestamp() AT TIME ZONE 'Asia/Bangkok'
+               AND NOT EXISTS (
+                 SELECT 1 FROM boss_appointments.blocks AS block
+                 WHERE block.removed_at IS NULL
+                   AND tsrange(block.starts_at, block.ends_at) &&
+                       tsrange(slot.start, slot.start + interval '30 minutes')
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM boss_appointments.bookings AS booking
+                 WHERE booking.canceled_at IS NULL
+                   AND booking.starts_at > slot.start - interval '30 minutes'
+                   AND booking.starts_at < slot.start + interval '30 minutes'
+               )
+             ORDER BY slot.start
+           ) AS times
+    FROM settings
+  `, [BOOKING_DAYS, date]);
+  const state = result.rows[0];
+  if (!state.accepting) throw new AppointmentError(403, CLOSED);
+  if (date < state.first_date || date > state.last_date) {
+    throw new AppointmentError(400, "กรุณาเลือกวันที่ภายใน 30 วันข้างหน้า");
+  }
+  return state.times;
+}
+
+async function withCalendarLock(db, update) {
+  const client = await db.connect();
+  let releaseError;
+  try {
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await client.query("SET LOCAL lock_timeout = '2s'");
+    // Booking, cancellation and schedule changes use the same row lock.
+    await client.query("SELECT singleton FROM boss_appointments.settings WHERE singleton FOR UPDATE");
+    const result = await update(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      releaseError = rollbackError;
+    }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
+}
+
+const bookingColumns = `
+  id, to_char(starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
+  to_char(starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end,
+  visitor_name AS name, company, phone
+`;
+const blockColumns = `
+  id, to_char(starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
+  to_char(ends_at, 'YYYY-MM-DD"T"HH24:MI') AS end
+`;
+
+function createBossAppointmentsService(db) {
+  return {
+    async settings(includeHours = false) {
+      const { rows: [state] } = await db.query(settingsSql, [BOOKING_DAYS]);
+      const { weekly_hours: hours, ...status } = state;
+      return { ...status, timezone: "Asia/Bangkok", ...(includeHours ? { weekly_hours: hours } : {}) };
+    },
+
+    async slots(date) {
+      dateOnly(date);
+      return { times: await availability(db, date) };
+    },
+
+    async recordAttempt(clientHash) {
+      const result = await db.query(`
+        WITH current_window AS (SELECT date_trunc('minute', statement_timestamp()) AS starts_at),
+        expired AS (
+          SELECT ctid FROM boss_appointments.booking_attempts
+          WHERE window_start < (SELECT starts_at FROM current_window)
+          LIMIT 100 FOR UPDATE SKIP LOCKED
+        ), pruned AS (
+          DELETE FROM boss_appointments.booking_attempts WHERE ctid IN (SELECT ctid FROM expired)
+        )
+        INSERT INTO boss_appointments.booking_attempts AS counter (window_start, client_hash, attempts)
+        SELECT starts_at, $1, 1 FROM current_window
+        ON CONFLICT (window_start, client_hash)
+        DO UPDATE SET attempts = counter.attempts + 1 WHERE counter.attempts < 12
+        RETURNING attempts
+      `, [clientHash]);
+      return result.rowCount > 0;
+    },
+
+    async reserve(body) {
+      const { date, time, name, company, phone } = body || {};
+      dateOnly(date);
+      const number = typeof phone === "string" && phone.length <= 30 ? phone.replace(/[ ().-]/g, "") : "";
+      if (typeof time !== "string" || !TIME_PATTERN.test(time) || !/^\+?[0-9]{8,15}$/.test(number)) {
+        throw new AppointmentError(400, "กรุณาตรวจสอบเวลาและเบอร์โทรศัพท์");
+      }
+      const visitor = contactText(name);
+      const visitorCompany = contactText(company);
+      return withCalendarLock(db, async (client) => {
+        const times = await availability(client, date);
+        if (!times.includes(time)) throw new AppointmentError(409, UNAVAILABLE);
+        const { rows: [confirmation] } = await client.query(`
+          INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone)
+          VALUES ($1::timestamp, $2, $3, $4)
+          RETURNING to_char(starts_at, 'YYYY-MM-DD') AS date,
+                    to_char(starts_at, 'HH24:MI') AS start,
+                    to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end
+        `, [`${date}T${time}`, visitor, visitorCompany, number]);
+        return confirmation;
+      });
+    },
+
+    async updateSettings(body) {
+      const { accepting, weekly_hours: hours } = body || {};
+      if ((accepting === undefined && hours === undefined) ||
+          (accepting !== undefined && typeof accepting !== "boolean")) {
+        throw new AppointmentError(400, "กรุณาระบุสถานะเปิดรับนัดหรือเวลารับนัด");
+      }
+      const validatedHours = hours === undefined ? null : JSON.stringify(weeklyHours(hours));
+      return withCalendarLock(db, async (client) => {
+        const { rows: [state] } = await client.query(`
+          UPDATE boss_appointments.settings
+          SET accepting = coalesce($1, accepting), weekly_hours = coalesce($2, weekly_hours)
+          WHERE singleton
+          RETURNING accepting, weekly_hours
+        `, [accepting ?? null, validatedHours]);
+        return state;
+      });
+    },
+
+    async calendar(from, until) {
+      const days = (dateOnly(until) - dateOnly(from)) / 86_400_000;
+      if (days < 1 || days > 93) throw new AppointmentError(400, "เลือกช่วงปฏิทินได้สูงสุด 93 วัน");
+      const result = await db.query(`
+        SELECT ARRAY(
+          SELECT to_jsonb(booking) FROM (
+            SELECT ${bookingColumns} FROM boss_appointments.bookings
+            WHERE canceled_at IS NULL AND starts_at >= $1::date AND starts_at < $2::date
+            ORDER BY starts_at
+          ) booking
+        ) AS bookings,
+        ARRAY(
+          SELECT to_jsonb(block) FROM (
+            SELECT ${blockColumns} FROM boss_appointments.blocks
+            WHERE removed_at IS NULL
+              AND tsrange(starts_at, ends_at) && tsrange($1::date, $2::date)
+            ORDER BY starts_at, id
+          ) block
+        ) AS blocks
+      `, [from, until]);
+      return result.rows[0];
+    },
+
+    async cancel(id) {
+      return withCalendarLock(db, async (client) => {
+        const result = await client.query(`
+          UPDATE boss_appointments.bookings SET canceled_at = coalesce(canceled_at, now()) WHERE id = $1
+        `, [id]);
+        return result.rowCount > 0;
+      });
+    },
+
+    async addBlock(body) {
+      const bounds = blockRange(body);
+      return withCalendarLock(db, async (client) => {
+        const { rows: [block] } = await client.query(`
+          INSERT INTO boss_appointments.blocks (starts_at, ends_at) VALUES ($1, $2)
+          RETURNING ${blockColumns}
+        `, bounds);
+        return block;
+      });
+    },
+
+    async updateBlock(id, body) {
+      const bounds = blockRange(body);
+      return withCalendarLock(db, async (client) => {
+        const { rows: [block] } = await client.query(`
+          UPDATE boss_appointments.blocks SET starts_at = $1, ends_at = $2
+          WHERE id = $3 AND removed_at IS NULL RETURNING ${blockColumns}
+        `, [...bounds, id]);
+        return block;
+      });
+    },
+
+    async removeBlock(id) {
+      return withCalendarLock(db, async (client) => {
+        const result = await client.query(`
+          UPDATE boss_appointments.blocks SET removed_at = coalesce(removed_at, now()) WHERE id = $1
+        `, [id]);
+        return result.rowCount > 0;
+      });
+    },
+  };
+}
+
+module.exports = { AppointmentError, UNAVAILABLE, createBossAppointmentsService };

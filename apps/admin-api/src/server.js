@@ -79,6 +79,8 @@ const { startFocusCloseSchedule } = require("./services/focusCloseSchedule");
 const { createCrmMirrorClient } = require("./integrations/currentScCrm");
 const { createInternalProductCatalogRouter } = require("./routes/internal-product-catalog");
 const { createTransferDeltaEvidenceRouter } = require("./routes/transfer-delta-evidence");
+const { createBossAppointmentsRouter } = require("./routes/boss-appointments");
+const { createBossAppointmentsDbPool } = require("./services/bossAppointmentsDb");
 
 function appendVaryHeader(res, value) {
   const existing = String(res.getHeader("Vary") || "")
@@ -106,6 +108,17 @@ function createCorsMiddleware(config) {
     }
 
     const normalizedOrigin = normalizeOrigin(origin);
+    if (normalizedOrigin === "https://sc-boss-appointments.onrender.com" &&
+        /^\/api\/boss-appointments(?:\/|$)/i.test(req.path)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
+      appendVaryHeader(res, "Origin");
+      appendVaryHeader(res, "Access-Control-Request-Method");
+      appendVaryHeader(res, "Access-Control-Request-Headers");
+      if (req.method === "OPTIONS") return res.status(204).end();
+      return next();
+    }
     // Separately approved browser capability: this Site, these bearer routes.
     // Does not add the Site to the general web-session/admin CORS allowlist.
     const scpdaWeb = (config.featureScpdaWeb001 === true
@@ -211,6 +224,9 @@ function createApp(overrides = {}) {
   app.use("/api/sync/stock-count-snapshots-004", createStockCountUploadRouter({
     db, uploadKey: config.stockCount004RetailUploadKey, branchCode: "004", machine: "SERVER004",
   }));
+  const bossAppointmentsDb = createBossAppointmentsDbPool(config.bossAppointmentsDatabaseUrl);
+  const bossAppointments = createBossAppointmentsRouter({ config, db: bossAppointmentsDb });
+  if (bossAppointments) app.use("/api/boss-appointments", bossAppointments);
   app.use("/api/stock-count-jobs", createStockCountJobsRouter({ config, db }));
   app.use("/api/store-close-jobs-001", createStoreClose001Router({ config, db }));
   app.use("/api/store-close-jobs-003", createStoreClose003Router({ config, db }));
@@ -599,11 +615,11 @@ function createApp(overrides = {}) {
     });
   });
 
-  return { app, db, config };
+  return { app, db, config, bossAppointmentsDb };
 }
 
 async function startServer() {
-  const { app, config, db } = createApp();
+  const { app, config, db, bossAppointmentsDb } = createApp();
   const stopSelfieArchive=require('./services/scpdaSelfieArchive').startArchiveWorker({config,db});
   const server = app.listen(config.port, () => {
     // eslint-disable-next-line no-console
@@ -655,6 +671,7 @@ async function startServer() {
     if (focusLinePackageCleanupTimer) clearInterval(focusLinePackageCleanupTimer);
     if (stockRecommendationCronTask) stockRecommendationCronTask.stop();
     server.close(async () => {
+      if (bossAppointmentsDb) await bossAppointmentsDb.end();
       if (db && typeof db.end === "function") {
         await db.end();
       }

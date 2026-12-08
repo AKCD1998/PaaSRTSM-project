@@ -26,6 +26,7 @@ jobs:
           --health-retries 10
 
     env:
+      BOSS_APPOINTMENTS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/boss_appointments
       SCPDA_ANNUAL_AMEND_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/scpda_annual_amend_test_ci
       SC_AUTOMATION_KEYS_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:5432/sc_key_test_ci
       STOCK_COUNT_003_FIXTURE_URL: postgresql://stock003_fixture:stock003_fixture@127.0.0.1:5432/stock_count_003_fixture
@@ -51,6 +52,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Create isolated boss appointments test database
+        env:
+          PGPASSWORD: postgres
+        run: createdb --host=127.0.0.1 --port=5432 --username=postgres boss_appointments
 
       - name: Create isolated hourly evidence test database
         env:
