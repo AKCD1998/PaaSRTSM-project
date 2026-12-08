@@ -18,7 +18,7 @@ function Get-StoreClose004DateWindow {
 }
 
 function Get-StoreClose004ProcessorSql {
-    param([Parameter(Mandatory)][string]$TemplateFile, [ValidateSet('001','004')][string]$Branch = '004')
+    param([Parameter(Mandatory)][string]$TemplateFile, [ValidateSet('001','003','004')][string]$Branch = '004')
 
     $sql = [IO.File]::ReadAllText($TemplateFile).Replace([string][char]13 + [char]10, [string][char]10)
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -29,14 +29,14 @@ function Get-StoreClose004ProcessorSql {
         throw 'The reviewed 005 SQL template has changed.'
     }
     $sql = $sql.Replace("'005'", "'$Branch'").Replace('SC_StoreClose_005', "SC_StoreClose_$Branch").Replace('005/001', "$Branch/001").Replace('branch 005 close', "branch $Branch close")
-    if ($Branch -eq '001') {
+    if ($Branch -in @('001','003')) {
         # Ada Source_SQL 00.05.00 skips its sync log writes on databases without triggers.
         # Confirm trigger visibility and absence in the SQL transaction before omitting either write.
         $syncLog = @'
 IF OBJECT_ID(N'dbo.STP_SYNxAddLogChange', N'P') IS NOT NULL
     EXEC dbo.STP_SYNxAddLogChange @WorkName,'{0}','{1}';
 ELSE IF USER_NAME() <> N'dbo' OR EXISTS (SELECT 1 FROM sys.triggers)
-    RAISERROR('Missing branch 001 AdaSync logger; cannot prove that the native logger would skip this step.',16,1);
+    RAISERROR('Missing AdaSync logger; cannot prove that the native logger would skip this step.',16,1);
 '@
         $sql = $sql.Replace("EXEC dbo.STP_SYNxAddLogChange @WorkName,'1','0';", ($syncLog -f '1','0'))
         $sql = $sql.Replace("EXEC dbo.STP_SYNxAddLogChange @WorkName,'0','1';", ($syncLog -f '0','1'))
@@ -50,7 +50,7 @@ function Invoke-StoreClose004Poll {
         [Parameter(Mandatory)][scriptblock]$ReadPreview,
         [scriptblock]$RunApply,
         [scriptblock]$DeliverReceipt,
-        [ValidateSet('001','004')][string]$Branch = '004',
+        [ValidateSet('001','003','004')][string]$Branch = '004',
         [switch]$AllowApply
     )
 
@@ -95,7 +95,7 @@ function Assert-StoreClose001Layout([Data.SqlClient.SqlConnection]$Connection) {
         $command.CommandTimeout = 8
         $command.CommandText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Check-StoreClose001Layout.sql'))
         $issue = $command.ExecuteScalar()
-        if ($issue -and $issue -isnot [DBNull]) { throw "Branch 001 SQL layout check failed: $issue" }
+        if ($issue -and $issue -isnot [DBNull]) { throw "Ada SQL layout check failed: $issue" }
     } finally { $command.Dispose() }
 }
 
