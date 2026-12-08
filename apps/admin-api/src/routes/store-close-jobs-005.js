@@ -195,7 +195,7 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
     return res.json(showJob(existing.rows[0]));
   }));
 
-  if (branchCode === "001") {
+  if (["001", "003"].includes(branchCode)) {
     router.get("/readiness", receiver, send(async (_req, res) => {
       await db.query('SELECT job_id FROM ' + jobsTable + ' LIMIT 0');
       res.json({ branchCode, applyEnabled, requireClosedShifts: false });
@@ -280,15 +280,15 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
         !validDate(businessDate) || !["preview", "apply"].includes(phase)) {
       return res.status(400).json({ error: "Invalid job or lease identity" });
     }
-    if ((branchCode === "004" || branchCode === "001") && phase === "preview" && receipt?.status === "previewed" &&
+    if (["001", "003", "004"].includes(branchCode) && phase === "preview" && receipt?.status === "previewed" &&
         (!Object.hasOwn(receipt, "registerBillsOpenShift") ||
-          (branchCode === "001" && !Object.hasOwn(receipt, "openRegisterCount")) ||
+          (["001", "003"].includes(branchCode) && !Object.hasOwn(receipt, "openRegisterCount")) ||
           (!applyEnabled && receipt.processorConfigured === true))) {
       return res.status(422).json({ error: "Branch " + branchCode + " preview does not match the configured receiver" });
     }
-    if (branchCode === "001" && phase === "apply" && receipt?.status === "completed" &&
+    if (["001", "003"].includes(branchCode) && phase === "apply" && receipt?.status === "completed" &&
         !Object.hasOwn(receipt, "registerBillsSkipped")) {
-      return res.status(422).json({ error: "Branch 001 Apply must report the number of skipped bills" });
+      return res.status(422).json({ error: "Branch " + branchCode + " Apply must report the number of skipped bills" });
     }
     const verified = normalizedReceipt(receipt, phase);
     if (!verified) return res.status(422).json({ error: "Incomplete store-close receipt" });
@@ -364,4 +364,19 @@ function createStoreClose001Router({ config, db }) {
   });
 }
 
-module.exports = { createStoreClose005Router, createStoreClose004Router, createStoreClose001Router };
+function createStoreClose003Router({ db, config }) {
+  const submitKey = config.storeClose003SubmitKey || "";
+  const receiverKey = config.storeClose003ReceiverKey || "";
+  const otherKeys = Object.entries(config)
+    .filter(([name]) => /^(?:storeClose|stockCount)\d{3}.*Key$/.test(name) &&
+      !["storeClose003SubmitKey", "storeClose003ReceiverKey"].includes(name))
+    .map(([, value]) => value);
+  const enabled = submitKey.length >= 32 && receiverKey.length >= 32 && submitKey !== receiverKey &&
+    !otherKeys.includes(submitKey) && !otherKeys.includes(receiverKey);
+  return createStoreCloseRouter({
+    db, branchCode: "003", jobsTable: "ingest.store_close_jobs_003", submitKey, receiverKey,
+    enabled, applyEnabled: enabled && config.storeClose003ApplyEnabled === true,
+  });
+}
+
+module.exports = { createStoreClose005Router, createStoreClose004Router, createStoreClose003Router, createStoreClose001Router };

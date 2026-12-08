@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('001','004')][string]$Branch = '004',
+    [ValidateSet('001','003','004')][string]$Branch = '004',
     [ValidateSet('Identity','CheckOnly','Poll')][string]$Mode = 'Identity',
     [Parameter(Mandatory)][ValidatePattern('^(?:default|[A-Za-z][A-Za-z0-9_]{0,15})$')][string]$SqlInstance,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z][A-Za-z0-9_]{0,63}$')][string]$Database,
@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot 'StoreCloseParitySql.psm1') -ErrorAction Stop
-$machine = if ($Branch -eq '001') { 'SC_001' } else { 'SERVER004' }
+$machine = @{ '001' = 'SC_001'; '003' = 'POSSRV'; '004' = 'SERVER004' }[$Branch]
 if ([Environment]::MachineName -ine $machine) { throw "Run this script locally on $machine." }
 if ($CompactPreview -and ($Branch -cne '001' -or $EnableApply)) {
     throw 'Compact receipts are only supported during the branch 001 read-only rollout.'
@@ -105,9 +105,9 @@ SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE 'TS
 
         $selectedWarehouses = @($warehouses | Where-Object code -CEQ $WarehouseCode)
         if ($selectedWarehouses.Count -ne 1 -or $selectedWarehouses[0].name -ine 'Retail') { throw 'The pinned Retail warehouse was not found uniquely in Ada.' }
-        if ($Branch -eq '001') {
+        if ($Branch -in @('001','003')) {
             if ($WarehouseCode -cne '001' -or $selectedWarehouses[0].name -ine 'Retail') {
-                throw 'Expected branch 001 warehouse 001 Retail.'
+                throw 'Expected warehouse 001 Retail for branch $Branch.'
             }
             Assert-StoreClose001Layout $connection
         }
@@ -133,7 +133,7 @@ SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE 'TS
             registerBillsOpenShift = [int]$row.RegisterBillsOpenShift
             billScope = Read-StoreCloseBillScope $counts.Tables[1].Rows
         }
-        if ($Branch -eq '001') { $receipt.openRegisterCount = [int]$row.OpenRegisterCount }
+        if ($Branch -in @('001','003')) { $receipt.openRegisterCount = [int]$row.OpenRegisterCount }
         if ($alternate -gt 0) {
             if (!$Evidence) { throw 'Ada has receipts under the alternate date calendar.' }
             $receipt.status = 'blocked'
@@ -214,7 +214,7 @@ try {
     }
     $apply = {
         param($day)
-        if ($Branch -eq '001' -and $day.Date -ne [datetimeoffset]::UtcNow.ToOffset([timespan]::FromHours(7)).Date) {
+        if ($Branch -in @('001','003') -and $day.Date -ne [datetimeoffset]::UtcNow.ToOffset([timespan]::FromHours(7)).Date) {
             return @{ status = 'blocked'; reason = 'business_date_changed' }
         }
         $fresh = Read-Ada004 -Day $day

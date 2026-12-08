@@ -175,7 +175,7 @@ function createStockCountReadRouter({ db, requireAuthMiddleware, requireRoleMidd
     try {
       const result = await db.query(
         "SELECT " + summaryFields + ", rows FROM ingest.stock_count_snapshots " +
-        "WHERE sync_run_id = $1 AND branch_code IN ('001','004','005') AND warehouse_code = '001'",
+        "WHERE sync_run_id = $1 AND branch_code IN ('001','003','004','005') AND warehouse_code = '001'",
         [req.params.runId],
       );
       if (!result.rows[0]) return res.status(404).json({ error: "Stock count snapshot not found" });

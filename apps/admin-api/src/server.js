@@ -46,9 +46,9 @@ const { createAdaSyncRouter } = require("./routes/sync-ada");
 const { createSyncRouter } = require("./routes/sync");
 const { createBranchStockRouter } = require("./routes/branch-stock");
 const { createStockCountUploadRouter, createStockCountReadRouter } = require("./routes/stock-count-snapshots");
-const { createStockCount001Router, createStockCount004Router } = require("./routes/stock-count-jobs-004");
+const { createStockCount001Router, createStockCount003Router, createStockCount004Router } = require("./routes/stock-count-jobs-004");
 const { createStockCountJobsRouter } = require("./routes/stock-count-jobs");
-const { createStoreClose005Router, createStoreClose004Router, createStoreClose001Router } = require("./routes/store-close-jobs-005");
+const { createStoreClose005Router, createStoreClose004Router, createStoreClose003Router, createStoreClose001Router } = require("./routes/store-close-jobs-005");
 const { automationReadGate, createReadKeyManagement, discovery } = require("./auth/automation-read");
 const { createShopee004StockExceptionsRouter } = require("./routes/shopee004-stock-exceptions");
 const { createHourlyStockEvidenceRouter } = require("./routes/hourly-stock-evidence");
@@ -203,12 +203,17 @@ function createApp(overrides = {}) {
   app.use("/api/sync/stock-count-snapshots-001", createStockCountUploadRouter({
     db, uploadKey: config.stockCount001RetailUploadKey, branchCode: "001", machine: "SC_001",
   }));
+  app.use("/api/stock-count-jobs-003", createStockCount003Router({ config, db }));
+  app.use("/api/sync/stock-count-snapshots-003", createStockCountUploadRouter({
+    db, uploadKey: config.stockCount003RetailUploadKey, branchCode: "003", machine: "POSSRV",
+  }));
   app.use("/api/stock-count-jobs-004", createStockCount004Router({ config, db }));
   app.use("/api/sync/stock-count-snapshots-004", createStockCountUploadRouter({
     db, uploadKey: config.stockCount004RetailUploadKey, branchCode: "004", machine: "SERVER004",
   }));
   app.use("/api/stock-count-jobs", createStockCountJobsRouter({ config, db }));
   app.use("/api/store-close-jobs-001", createStoreClose001Router({ config, db }));
+  app.use("/api/store-close-jobs-003", createStoreClose003Router({ config, db }));
   app.use("/api/store-close-jobs-004", createStoreClose004Router({ config, db }));
   app.use("/api/store-close-jobs", createStoreClose005Router({ config, db }));
   app.use("/api/sync/stock-count-snapshots", createStockCountUploadRouter({

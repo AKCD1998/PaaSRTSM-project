@@ -37,7 +37,7 @@ function parseReviewed(buffer, snapshot, pilot, sourceSha256, jobId, scope) {
   for (const [category, label] of Object.entries(categories)) {
     const sheet = workbook.Sheets[label];
     if (!sheet) continue;
-    const expected = title(label, snapshot.sync_run_id, scope.branch) + (pilot ? " | [TEST]" : "");
+    const expected = title(label, snapshot.sync_run_id, scope.branch, snapshot.captured_at) + (pilot ? " | [TEST]" : "");
     if (sheet.A1?.v !== expected || sheet.A1.f ||
         Object.entries(headers).some(([column, value]) => sheet[column + "2"]?.v !== value)) {
       throw new Error("Workbook header or snapshot does not match " + label);
@@ -100,11 +100,27 @@ function verifyCountReceipt(job, phase, receipt, scope) {
   )) ? "saved" : null;
 }
 
-function createStockCountBranchRouter({ db, scope, table, submitKey, receiverKey, otherKeys }) {
+function createStockCountBranchRouter({
+  db, scope, table, submitKey, receiverKey, otherKeys, applyEnabled = true, requireFreshMorning = false,
+}) {
   const router = express.Router();
   const displayJob = row => publicJob(row, scope);
   const enabled = submitKey?.length >= 32 && receiverKey?.length >= 32 && submitKey !== receiverKey &&
     !otherKeys.includes(submitKey) && !otherKeys.includes(receiverKey);
+  async function hasFreshMorning() {
+    const ready = await db.query(
+      "SELECT 1 FROM ingest.store_close_jobs_003 close " +
+      "JOIN ingest.sync_runs run ON run.branch_code='003' AND run.source_name='adapos_sync' " +
+      "AND run.sync_type='adapos_branch_003' AND run.status='success' AND run.apply_status='applied' " +
+      "AND run.started_at > close.updated_at " +
+      "JOIN ingest.stock_count_snapshots s ON s.sync_run_id=run.sync_run_id AND s.branch_code='003' " +
+      "AND s.warehouse_code='001' AND s.count_month=$1 " +
+      "WHERE close.business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date " +
+      "AND close.status='completed' AND close.apply_receipt->>'registerBillsSkipped'='0' LIMIT 1",
+      [scope.event],
+    );
+    return ready.rowCount > 0;
+  }
   function auth(key) {
     return (req, res, next) => {
       res.set("Cache-Control", "private, no-store");
@@ -187,24 +203,33 @@ function createStockCountBranchRouter({ db, scope, table, submitKey, receiverKey
   router.post("/:id/authorize-save", submit, read, wrap(async (req, res) => {
     const { confirmUnapproved, sourceSha256 } = req.body ?? {};
     if (confirmUnapproved !== true || !digest.test(sourceSha256 ?? "")) return res.sendStatus(400);
-    const result = await db.query(
+    if (!applyEnabled) return res.status(409).json({ error: "Stock count save is disabled for " + scope.branch });
+    const previous = await getJob(req.params.id);
+    if (previous?.phase === "apply" && previous.source_sha256 === sourceSha256) return res.json(displayJob(previous));
+        if (requireFreshMorning && !await hasFreshMorning()) {
+      return res.status(409).json({ error: "A new applied 003 Morning sync after Store Close is required" });
+    }
+const result = await db.query(
       "UPDATE " + table + " SET phase='apply',status='queued',lease_id=NULL,lease_until=NULL,updated_at=now() " +
       "WHERE job_id=$1 AND source_sha256=$2 AND payload->>'kind'='count' AND phase='preview' AND status='previewed' RETURNING " + fields,
       [req.params.id, sourceSha256],
     );
     if (result.rowCount) return res.json(displayJob(result.rows[0]));
-    const previous = await getJob(req.params.id);
-    if (previous?.phase === "apply" && previous.source_sha256 === sourceSha256) return res.json(displayJob(previous));
+    const concurrentlyAuthorized = await getJob(req.params.id);
+    if (concurrentlyAuthorized?.phase === "apply" && concurrentlyAuthorized.source_sha256 === sourceSha256) {
+      return res.json(displayJob(concurrentlyAuthorized));
+    }
     return res.status(409).json({ error: "The same " + scope.branch + " workbook must pass Preview before save" });
   }));
   router.post("/claim", receive, read, wrap(async (req, res) => {
+    const allowApply = applyEnabled && req.body?.allowApply === true && (!requireFreshMorning || await hasFreshMorning());
     const result = await db.query(
       "WITH candidate AS (SELECT job_id FROM " + table +
       " WHERE (phase='preview' OR $1) AND (status='queued' OR (phase='preview' AND status='leased' AND lease_until<now())) " +
       "ORDER BY updated_at,job_id LIMIT 1 FOR UPDATE SKIP LOCKED) " +
       "UPDATE " + table + " AS j SET lease_id=$2,lease_until=now()+interval '10 minutes',status='leased',updated_at=now() " +
       "FROM candidate WHERE j.job_id=candidate.job_id RETURNING j.phase,j.lease_id,j.source_sha256,j.payload",
-      [req.body?.allowApply === true, randomUUID()],
+      [allowApply, randomUUID()],
     );
     if (!result.rowCount) return res.status(204).end();
     const r = result.rows[0];
@@ -265,4 +290,16 @@ function createStockCount001Router({ db, config }) {
 const parseReviewed004 = (buffer, snapshot, pilot, sourceSha256, jobId) =>
   parseReviewed(buffer, snapshot, pilot, sourceSha256, jobId, makeScope("004"));
 
-module.exports = { createStockCount001Router, createStockCount004Router, parseReviewed004, formatWorkbook };
+function createStockCount003Router({ db, config }) {
+  const otherKeys = Object.entries(config)
+    .filter(([name]) => /^(?:storeClose|stockCount)\d{3}.*Key$/.test(name) &&
+      !["stockCount003JobSubmitKey", "stockCount003JobReceiverKey"].includes(name))
+    .map(([, value]) => value);
+  return createStockCountBranchRouter({
+    db, scope: makeScope("003"), table: "ingest.stock_count_jobs_003",
+    submitKey: config.stockCount003JobSubmitKey, receiverKey: config.stockCount003JobReceiverKey,
+    otherKeys, applyEnabled: config.stockCount003ApplyEnabled === true, requireFreshMorning: true,
+  });
+}
+
+module.exports = { createStockCount001Router, createStockCount003Router, createStockCount004Router, parseReviewed004, formatWorkbook };
