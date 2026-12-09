@@ -15,6 +15,23 @@ const fields = "job_id, source_sha256, payload, phase, status, lease_id, lease_u
 const wrap = handler => (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
 const rowKey = (sku, barcode) => JSON.stringify([sku, barcode]);
 
+function withCatalogCorrections(snapshot, findCorrection) {
+  const counts = Object.fromEntries(Object.values(categories).map(label => [label, 0]));
+  let reviewCount = 0;
+  const rows = snapshot.rows.map(row => {
+    const correction = findCorrection(row);
+    const effective = correction ? {
+      ...row,
+      ...correction,
+      reviewReasons: row.reviewReasons.filter(reason => reason !== "category"),
+    } : row;
+    if (effective.reviewReasons.length) reviewCount++;
+    else counts[effective.category]++;
+    return effective;
+  });
+  return { ...snapshot, rows, summary: { ...snapshot.summary, categories: counts, reviewCount } };
+}
+
 function publicJob(row, scope) {
   const status = row.phase === "apply" && row.status === "leased" && Date.parse(row.lease_until) <= Date.now()
     ? "needs_review" : row.status;
@@ -144,22 +161,20 @@ function createStockCountBranchRouter({
   )).rows[0];
   async function getSnapshot(id) {
     const snapshot = await getRawSnapshot(id);
-    if (!snapshot || scope.branch !== "003") return snapshot;
+    if (!snapshot) return snapshot;
+    if (scope.branch === "004") {
+      return withCatalogCorrections(snapshot, row => {
+        const category = row.name?.trimStart().match(/^(สามัญ|ปกติ|เภสัช)(?=\s|$)/u)?.[1];
+        return category ? { category } : null;
+      });
+    }
+    if (scope.branch !== "003") return snapshot;
     const approved = (await db.query(
       "SELECT corrections,confirmed_at FROM ingest.stock_count_catalog_003 WHERE sync_run_id=$1", [id],
     )).rows[0];
     if (!approved) return snapshot;
-    const counts = Object.fromEntries(Object.values(categories).map(label => [label, 0]));
-    let reviewCount = 0;
-    const rows = snapshot.rows.map(row => {
-      const correction = approved.corrections[rowKey(row.productCode, row.barcode)];
-      const effective = correction ? { ...row, ...correction, reviewReasons: row.reviewReasons.filter(reason => reason !== "category") } : row;
-      if (effective.reviewReasons.length) reviewCount++;
-      else counts[effective.category]++;
-      return effective;
-    });
-    return { ...snapshot, rows, summary: { ...snapshot.summary, categories: counts, reviewCount },
-      catalogConfirmedAt: approved.confirmed_at };
+    const categorized = withCatalogCorrections(snapshot, row => approved.corrections[rowKey(row.productCode, row.barcode)]);
+    return { ...categorized, catalogConfirmedAt: approved.confirmed_at };
   }
   async function enqueue(res, payload, fileHash) {
     const result = await db.query(
