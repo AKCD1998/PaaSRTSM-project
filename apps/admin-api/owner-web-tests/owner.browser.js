@@ -47,6 +47,7 @@ test("logout clears access and the share button only shares the representative p
     });
   });
   await page.goto(ownerPage);
+  await expect(page.getByRole("textbox", { name: "ลิงก์จองนัดสำหรับผู้แทน" })).toHaveCount(0);
   await page.locator("#share").click();
   expect(await page.evaluate(() => window.fixtureShare?.url)).toBe(bookingUrl);
   await submitLogin(page, credentials.password);
@@ -55,4 +56,17 @@ test("logout clears access and the share button only shares the representative p
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
+});
+
+test("the copy button provides a link only when clipboard access is unavailable", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async () => { throw new Error("Clipboard unavailable"); } },
+    });
+  });
+  await page.goto(ownerPage);
+  await expect(page.locator("#share-status a")).toHaveCount(0);
+  await page.locator("#copy").click();
+  await expect(page.locator("#share-status a")).toHaveAttribute("href", bookingUrl);
 });
