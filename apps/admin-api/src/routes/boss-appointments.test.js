@@ -60,6 +60,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const db = new Pool({ connectionString: databaseUrl });
   t.after(() => db.end());
   const migration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/001_init.sql"), "utf8");
+  const ownerMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/002_owner_sessions.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -68,6 +69,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const otherClient = await otherDb.connect();
   try {
     await assert.rejects(otherClient.query(migration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(ownerMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
@@ -78,6 +81,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const runtimePassword = randomBytes(24).toString("hex");
   await db.query(`CREATE ROLE boss_appointments_app LOGIN PASSWORD '${runtimePassword}'`);
   await db.query(migration);
+  await db.query(ownerMigration);
   await otherDb.query("CREATE TABLE public.appointments_isolation_fixture (id integer)");
   const { rows: [legacyPrivileges] } = await otherDb.query(`
     SELECT has_table_privilege('boss_appointments_app',
@@ -102,6 +106,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await assert.rejects(bossAppointmentsDb.query("DELETE FROM boss_appointments.bookings"), { code: "42501" });
   await assert.rejects(bossAppointmentsDb.query("CREATE TABLE public.not_allowed(x int)"), { code: "42501" });
   const api = request(app);
+  await api.get("/boss-appointments/owner/").expect("Content-Security-Policy", /form-action 'none'/)
+    .expect(200, /autocomplete="current-password"/);
   const owner = (method, path) => api[method](`${base}/owner${path}`).set("Authorization", `Bearer ${token}`);
   const status = (await api.get(base).expect(200)).body;
   assert.deepEqual(Object.keys(status).sort(), ["accepting", "first_date", "last_date", "timezone"]);
@@ -171,4 +177,45 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   let replies = await burst();
   if (!replies.some((reply) => reply.status === 429)) replies = await burst();
   assert.ok(replies.some((reply) => reply.status === 429 && reply.headers["retry-after"] === "60"));
+
+  const origin = "https://paasrtsm-project.onrender.com";
+  const credentials = { username: "boss-fixture", password: "Fixture-password-only" };
+  const auth = (action, source = origin) => api.post(`${base}/owner/auth/${action}`).set("Origin", source);
+  await auth("setup").send(credentials).expect(401);
+  await auth("setup", "https://unrelated.example").set("Authorization", `Bearer ${token}`).send(credentials).expect(403);
+  await auth("login").send(credentials).expect(401);
+  await auth("setup").set("Authorization", `Bearer ${token}`).send(credentials).expect(201);
+  await auth("setup").set("Authorization", `Bearer ${token}`).send(credentials).expect(409);
+  await owner("get", "/settings").expect(401);
+  await auth("login").send({ ...credentials, password: "not-the-password" }).expect(401);
+  await auth("login", "https://sc-boss-appointments.onrender.com").send(credentials).expect(403);
+
+  const signIn = () => auth("login").send(credentials).expect(204);
+  const response = await signIn();
+  const [header] = response.headers["set-cookie"];
+  assert.match(header, /^__Secure-sc_boss_owner=[A-Za-z0-9_-]{43};/);
+  for (const attribute of ["Max-Age=604800", "HttpOnly", "Secure", "SameSite=Strict", `Path=${base}/owner`]) {
+    assert.ok(header.split("; ").includes(attribute));
+  }
+  const sessionCookie = header.split(";")[0];
+  const settingsWith = (value) => api.get(`${base}/owner/settings`).set("Cookie", value);
+  await settingsWith(sessionCookie).expect(200);
+  await settingsWith(sessionCookie).expect(200);
+  await api.patch(`${base}/owner/settings`).set("Cookie", sessionCookie)
+    .set("Origin", "https://unrelated.example").send({ accepting: true }).expect(403);
+  await api.patch(`${base}/owner/settings`).set("Cookie", sessionCookie)
+    .set("Origin", origin).send({ accepting: false }).expect(200);
+  await auth("logout").set("Cookie", sessionCookie).expect(204);
+  await settingsWith(sessionCookie).expect(401);
+
+  const fresh = (await signIn()).headers["set-cookie"][0].split(";")[0];
+  const { rows: [stored] } = await db.query(`
+    SELECT octet_length(token_hash) AS hash_bytes,
+           extract(epoch FROM (expires_at - now()))::int AS seconds_left
+    FROM boss_appointments.owner_sessions
+  `);
+  assert.equal(stored.hash_bytes, 32);
+  assert.ok(stored.seconds_left > 604790 && stored.seconds_left <= 604800);
+  await db.query("UPDATE boss_appointments.owner_sessions SET expires_at = now() - interval '1 second'");
+  await settingsWith(fresh).expect(401);
 });

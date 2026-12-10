@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>จัดการนัดพบหัวหน้า</title>
+  <link rel="stylesheet" href="./owner.css">
+  <script defer src="./owner.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">SC GROUP · นัดหมายสำนักงานใหญ่</p>
+      <h1>จัดการนัดพบหัวหน้า</h1>
+    </header>
+    <section class="panel" aria-labelledby="share-title">
+      <h2 id="share-title">ลิงก์สำหรับผู้แทน</h2>
+      <div class="row">
+        <button id="share" type="button">แชร์ลิงก์จองนัด</button>
+        <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
+        <a href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
+      </div>
+      <input id="booking-url" type="url" readonly aria-label="ลิงก์จองนัดสำหรับผู้แทน">
+      <p id="share-status" class="muted" role="status"></p>
+    </section>
+    <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
+    <form id="login" class="panel" hidden>
+      <h2>เข้าสู่หน้าจัดการนัด</h2>
+      <p class="muted">ระบบจะจำการเข้าสู่ระบบบนเบราว์เซอร์นี้เป็นเวลา 7 วัน</p>
+      <label>ชื่อผู้ใช้ <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
+      <label>รหัสผ่าน <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+    <div id="manage" hidden>
+      <section class="panel">
+        <div class="row spread">
+          <h2 id="accepting"></h2>
+          <button id="logout" class="secondary" type="button">ออกจากระบบ</button>
+        </div>
+        <button id="toggle" type="button"></button>
+      </section>
+      <form id="hours-form" class="panel">
+        <h2>เวลารับนัดประจำสัปดาห์</h2>
+        <p class="muted">เพิ่มหลายช่วงในวันเดียวกันได้เพื่อเว้นพัก เวลาสิ้นสุดใช้ 24:00 ได้</p>
+        <div id="hours" class="stack"></div>
+        <div class="row">
+          <button id="add-hour" class="secondary" type="button">เพิ่มช่วงเวลา</button>
+          <button type="submit">บันทึกเวลา</button>
+        </div>
+      </form>
+      <form id="block-form" class="panel">
+        <h2 id="block-title">บล็อกวันหรือเวลา</h2>
+        <div class="form-row">
+          <label>เริ่ม <input type="datetime-local" name="start" required></label>
+          <label>สิ้นสุด <input type="datetime-local" name="end" required></label>
+        </div>
+        <div class="row">
+          <button type="submit">บันทึกช่วงบล็อก</button>
+          <button id="stop-edit" type="button" class="secondary" hidden>เลิกแก้ไข</button>
+        </div>
+      </form>
+      <section class="panel" aria-labelledby="calendar-title">
+        <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
+        <form id="calendar-form" class="form-row">
+          <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
+          <label>ถึงก่อนวันที่ <input type="date" name="until" required></label>
+          <button type="submit">โหลดรายการ</button>
+        </form>
+        <div id="calendar" class="stack"></div>
+      </section>
+    </div>
+    <noscript>โปรดเปิด JavaScript เพื่อใช้ระบบนัดหมาย</noscript>
+  </main>
+  <template id="weekly-period">
+    <div class="form-row">
+      <label>วัน <select name="weekday">
+        <option value="1">จันทร์</option><option value="2">อังคาร</option><option value="3">พุธ</option>
+        <option value="4">พฤหัสบดี</option><option value="5">ศุกร์</option><option value="6">เสาร์</option>
+        <option value="7">อาทิตย์</option>
+      </select></label>
+      <label>เริ่ม <input name="start" type="time" required></label>
+      <label>สิ้นสุด (HH:mm) <input name="end" placeholder="17:00" pattern="(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)" maxlength="5" required></label>
+      <button class="secondary" type="button">นำช่วงนี้ออก</button>
+    </div>
+  </template>
+</body>
+</html>

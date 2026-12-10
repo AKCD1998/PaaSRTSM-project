@@ -1,0 +1,264 @@
+"use strict";
+
+const login = document.querySelector("#login");
+const manage = document.querySelector("#manage");
+const notice = document.querySelector("#notice");
+const hours = document.querySelector("#hours");
+const calendarForm = document.querySelector("#calendar-form");
+const calendar = document.querySelector("#calendar");
+const blockForm = document.querySelector("#block-form");
+const blockTitle = document.querySelector("#block-title");
+const stopEdit = document.querySelector("#stop-edit");
+const toggle = document.querySelector("#toggle");
+const shareStatus = document.querySelector("#share-status");
+const bookingUrl = document.querySelector("#booking-url");
+bookingUrl.value = "https://sc-boss-appointments.onrender.com/";
+
+let accepting = false;
+let blockId = "";
+let busy = false;
+
+async function owner(path, { method = "GET", body } = {}) {
+  const headers = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(`/api/boss-appointments/owner${path}`, {
+    method, headers, cache: "no-store", credentials: "same-origin", redirect: "error",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => null);
+  if (response.ok && data) return data;
+  const message = response.status === 401 && path !== "/auth/login" ?
+    "กรุณาเข้าสู่ระบบอีกครั้ง" : data?.error;
+  throw Object.assign(new Error(message || "ระบบนัดหมายยังไม่พร้อม กรุณาลองใหม่"), { status: response.status });
+}
+
+function showNotice(text = "", error = false) {
+  notice.textContent = text;
+  notice.hidden = !text;
+  notice.classList.toggle("error", error);
+}
+
+async function copyBookingLink() {
+  try {
+    await navigator.clipboard.writeText(bookingUrl.value);
+    shareStatus.textContent = "คัดลอกลิงก์จองนัดแล้ว";
+  } catch {
+    bookingUrl.focus();
+    bookingUrl.select();
+    shareStatus.textContent = "เลือกลิงก์แล้ว กดคัดลอกเพื่อส่งต่อ";
+  }
+}
+
+document.querySelector("#copy").addEventListener("click", copyBookingLink);
+document.querySelector("#share").addEventListener("click", async () => {
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share({ title: "จองนัดพบหัวหน้า", url: bookingUrl.value });
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+    }
+  }
+  await copyBookingLink();
+});
+
+function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
+  const row = document.querySelector("#weekly-period").content.firstElementChild.cloneNode(true);
+  row.querySelector('[name="weekday"]').value = weekday;
+  row.querySelector('[name="start"]').value = start;
+  row.querySelector('[name="end"]').value = end;
+  row.querySelector("button").addEventListener("click", () => row.remove());
+  hours.append(row);
+}
+
+function showAccepting(value) {
+  accepting = value;
+  document.querySelector("#accepting").textContent = value ? "เปิดรับนัด" : "ปิดรับนัด";
+  toggle.textContent = value ? "ปิดรับนัดชั่วคราว" : "เปิดรับนัด";
+}
+
+function clearBlockEditor() {
+  blockId = "";
+  blockForm.reset();
+  blockTitle.textContent = "บล็อกวันหรือเวลา";
+  stopEdit.hidden = true;
+}
+
+function showLogin() {
+  login.elements.password.value = "";
+  login.hidden = false;
+  manage.hidden = true;
+  calendar.replaceChildren();
+  hours.replaceChildren();
+  clearBlockEditor();
+}
+
+async function run(action, success = "") {
+  if (busy) return;
+  busy = true;
+  login.inert = manage.inert = true;
+  showNotice();
+  try {
+    await action();
+    showNotice(success);
+  } catch (error) {
+    if (error.status === 401 || manage.hidden) showLogin();
+    showNotice(error instanceof TypeError ? "เชื่อมต่อระบบนัดหมายไม่ได้ กรุณาลองใหม่" : error.message, true);
+  } finally {
+    login.inert = manage.inert = false;
+    busy = false;
+  }
+}
+
+function addDateDays(date, days) {
+  const day = new Date(`${date}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}
+
+const thaiDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "long", timeZone: "Asia/Bangkok" });
+
+function atLocalTime(value) {
+  const date = new Date(`${value.slice(0, 10)}T12:00:00+07:00`);
+  return `${thaiDate.format(date)} ${value.slice(11, 16)} น.`;
+}
+
+function calendarButton(label, action, style = "secondary") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = style;
+  button.textContent = label;
+  button.addEventListener("click", action);
+  return button;
+}
+
+function calendarEvent(item, blocked) {
+  const card = document.createElement("article");
+  card.className = "event";
+  const title = document.createElement("h3");
+  const time = document.createElement("small");
+  title.textContent = blocked ? "บล็อกเวลา" : `${item.name} · ${item.company}`;
+  time.textContent = `${atLocalTime(item.start)} ถึง ${atLocalTime(item.end)}`;
+  card.append(title, time);
+  const actions = document.createElement("div");
+  actions.className = "row";
+  if (blocked) {
+    actions.append(
+      calendarButton("แก้ไขช่วงบล็อก", () => {
+        blockId = item.id;
+        blockForm.elements.start.value = item.start;
+        blockForm.elements.end.value = item.end;
+        blockTitle.textContent = "แก้ไขช่วงบล็อก";
+        stopEdit.hidden = false;
+        blockForm.elements.start.focus();
+      }),
+      calendarButton("ยกเลิกบล็อก", () => {
+        if (!window.confirm("ยกเลิกช่วงบล็อกนี้หรือไม่?")) return;
+        run(async () => {
+          await owner(`/blocks/${item.id}`, { method: "DELETE" });
+          if (blockId === item.id) clearBlockEditor();
+          await loadCalendar();
+        }, "ยกเลิกบล็อกแล้ว");
+      }, "danger"),
+    );
+  } else {
+    const phone = document.createElement("p");
+    phone.textContent = `โทร ${item.phone}`;
+    card.append(phone);
+    actions.append(calendarButton("ยกเลิกนัด", () => {
+      if (!window.confirm("ยกเลิกนัดนี้หรือไม่?")) return;
+      run(async () => {
+        await owner(`/bookings/${item.id}/cancel`, { method: "POST" });
+        await loadCalendar();
+      }, "ยกเลิกนัดแล้ว");
+    }, "danger"));
+  }
+  card.append(actions);
+  return card;
+}
+
+async function loadCalendar() {
+  const query = new URLSearchParams(new FormData(calendarForm));
+  const { bookings, blocks } = await owner(`/calendar?${query}`);
+  const events = [
+    ...bookings.map(item => ({ item, blocked: false })),
+    ...blocks.map(item => ({ item, blocked: true })),
+  ].sort((a, b) => a.item.start.localeCompare(b.item.start));
+  calendar.replaceChildren(...events.map(({ item, blocked }) => calendarEvent(item, blocked)));
+  if (!events.length) calendar.textContent = "ไม่มีนัดหรือช่วงบล็อกในวันที่เลือก";
+}
+
+async function loadOwner() {
+  const settings = await owner("/settings");
+  showAccepting(settings.accepting);
+  hours.replaceChildren();
+  settings.weekly_hours.forEach(addPeriod);
+  calendarForm.elements.from.value = settings.first_date;
+  calendarForm.elements.until.value = addDateDays(settings.last_date, 1);
+  await loadCalendar();
+  login.hidden = true;
+  manage.hidden = false;
+}
+
+login.addEventListener("submit", (event) => {
+  event.preventDefault();
+  run(async () => {
+    const body = Object.fromEntries(new FormData(login));
+    try {
+      await owner("/auth/login", { method: "POST", body });
+    } finally {
+      login.elements.password.value = "";
+    }
+    await loadOwner();
+  });
+});
+
+document.querySelector("#logout").addEventListener("click", () => run(async () => {
+  await owner("/auth/logout", { method: "POST" });
+  showLogin();
+  login.inert = false;
+  login.elements.username.focus();
+}, "ออกจากระบบแล้ว"));
+document.querySelector("#add-hour").addEventListener("click", () => addPeriod());
+stopEdit.addEventListener("click", clearBlockEditor);
+toggle.addEventListener("click", () => run(async () => {
+  const updated = await owner("/settings", { method: "PATCH", body: { accepting: !accepting } });
+  showAccepting(updated.accepting);
+}, "บันทึกสถานะแล้ว"));
+
+document.querySelector("#hours-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const weekly_hours = [...hours.children].map(row => ({
+    weekday: Number(row.querySelector('[name="weekday"]').value),
+    start: row.querySelector('[name="start"]').value,
+    end: row.querySelector('[name="end"]').value,
+  }));
+  run(async () => {
+    await owner("/settings", { method: "PATCH", body: { weekly_hours } });
+  }, "บันทึกเวลารับนัดแล้ว");
+});
+
+blockForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const body = Object.fromEntries(new FormData(blockForm));
+  run(async () => {
+    await owner(blockId ? `/blocks/${blockId}` : "/blocks", { method: blockId ? "PUT" : "POST", body });
+    clearBlockEditor();
+    await loadCalendar();
+  }, "บันทึกช่วงบล็อกแล้ว");
+});
+
+calendarForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  run(loadCalendar);
+});
+
+run(async () => {
+  try {
+    await loadOwner();
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    showLogin();
+  }
+});

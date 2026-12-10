@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.6 system-ui, -apple-system, "Leelawadee UI", sans-serif;
+  color: #212237;
+  background: #f5f5fc;
+  --primary: #3d367c;
+  --border: #dcdbee;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.8rem, 6vw, 2.8rem); line-height: 1.2; }
+h2 { font-size: 1.25rem; }
+a { color: var(--primary); }
+button, input, select { font: inherit; }
+
+main { width: min(100% - 2rem, 62rem); margin: 2.5rem auto; }
+header { display: grid; gap: .55rem; margin-bottom: 1.4rem; }
+.eyebrow { color: var(--primary); font-weight: 750; font-size: .83rem; }
+.muted { color: #57586f; }
+.stack { display: grid; gap: .8rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.spread { justify-content: space-between; }
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem; align-items: end; }
+.panel { display: grid; gap: 1rem; margin-bottom: 1rem; padding: clamp(1rem, 4vw, 1.6rem); border: 1px solid var(--border); border-radius: .9rem; background: #fff; }
+label { display: grid; gap: .25rem; font-weight: 650; }
+
+input, select, button { min-height: 2.75rem; border: 1px solid #8c89a7; border-radius: .45rem; padding: .45rem .75rem; }
+input, select { min-width: 0; width: 100%; background: white; color: inherit; }
+button { cursor: pointer; justify-self: start; color: white; background: var(--primary); border-color: var(--primary); font-weight: 650; }
+button.secondary { color: var(--primary); background: #fff; }
+button.danger { color: #8a1430; background: white; border-color: #b54b65; }
+:focus-visible { outline: 3px solid #a6551b; outline-offset: 3px; }
+.notice { margin-bottom: .8rem; padding: .75rem 1rem; background: #ebe8fb; border-radius: .5rem; color: #363064; }
+.notice.error { color: #7a172e; background: #ffeeef; }
+.event { display: grid; gap: .45rem; padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; }
+.event small { color: #57586f; }
+
+@media (max-width: 36rem) {
+  main { margin-top: 1.25rem; }
+}

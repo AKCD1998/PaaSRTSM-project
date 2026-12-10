@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ตั้งบัญชีหัวหน้าครั้งแรก</title>
+  <link rel="stylesheet" href="./owner.css">
+  <script defer src="./setup.js"></script>
+</head>
+<body>
+  <main>
+    <h1>ตั้งบัญชีหัวหน้าครั้งแรก</h1>
+    <form id="setup" class="panel" autocomplete="off">
+      <p>สำหรับผู้ดูแลระบบ ตั้งครั้งเดียว หลังจากนี้หัวหน้าใช้ชื่อผู้ใช้และรหัสผ่านเท่านั้น</p>
+      <label>โทเคนเดิม <input name="bootstrap" type="password" autocomplete="off" required></label>
+      <label>ชื่อผู้ใช้ <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
+      <label>รหัสผ่านใหม่ <input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+      <button type="submit">สร้างบัญชี</button>
+    </form>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <a href="./">ไปหน้าล็อกอิน</a>
+  </main>
+</body>
+</html>
