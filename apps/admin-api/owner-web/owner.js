@@ -11,8 +11,7 @@ const blockTitle = document.querySelector("#block-title");
 const stopEdit = document.querySelector("#stop-edit");
 const toggle = document.querySelector("#toggle");
 const shareStatus = document.querySelector("#share-status");
-const bookingUrl = document.querySelector("#booking-url");
-bookingUrl.value = "https://sc-boss-appointments.onrender.com/";
+const bookingUrl = document.querySelector("#booking-link").href;
 
 let accepting = false;
 let blockId = "";
@@ -41,12 +40,13 @@ function showNotice(text = "", error = false) {
 
 async function copyBookingLink() {
   try {
-    await navigator.clipboard.writeText(bookingUrl.value);
+    await navigator.clipboard.writeText(bookingUrl);
     shareStatus.textContent = "คัดลอกลิงก์จองนัดแล้ว";
   } catch {
-    bookingUrl.focus();
-    bookingUrl.select();
-    shareStatus.textContent = "เลือกลิงก์แล้ว กดคัดลอกเพื่อส่งต่อ";
+    const link = document.createElement("a");
+    link.href = bookingUrl;
+    link.textContent = bookingUrl;
+    shareStatus.replaceChildren("คัดลอกอัตโนมัติไม่ได้ กดค้างที่ลิงก์เพื่อคัดลอก: ", link);
   }
 }
 
@@ -54,7 +54,7 @@ document.querySelector("#copy").addEventListener("click", copyBookingLink);
 document.querySelector("#share").addEventListener("click", async () => {
   if (typeof navigator.share === "function") {
     try {
-      await navigator.share({ title: "จองนัดพบหัวหน้า", url: bookingUrl.value });
+      await navigator.share({ title: "จองนัดพบหัวหน้า", url: bookingUrl });
       return;
     } catch (error) {
       if (error.name === "AbortError") return;
