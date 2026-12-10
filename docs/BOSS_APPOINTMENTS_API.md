@@ -14,10 +14,23 @@ The booking endpoints return `403` when closed, `409` when a slot is taken, and 
 
 ## Owner routes
 
-All `/owner` routes require `Authorization: Bearer <owner token>`. Use a separate owner credential because the existing staff/admin credentials may be shared by role. Keep the token out of browser bundles, URLs, logs, and public configuration.
+The owner signs in with an appointment-specific username and password on
+`https://paasrtsm-project.onrender.com/boss-appointments/owner/`. The owner UI is
+served from the API origin so its HttpOnly cookie works on phones without
+cross-site cookies. Sessions expire seven days after login and logout revokes
+the current session. Passwords and session tokens are stored as hashes.
+
+Only the authenticated owner can access settings and the calendar. Mutations
+using a cookie require the owner site's origin. The one-time setup endpoint
+uses the existing owner token. Until setup is complete, the old owner page can
+still use its existing bearer token; after setup, that token cannot read or
+change the calendar.
 
 | Request | Body or response |
 | --- | --- |
+| `POST /owner/auth/setup` | One-time setup takes `{ username, password }` and the existing owner bearer token. |
+| `POST /owner/auth/login` | `{ username, password }`; issues a seven-day session cookie. |
+| `POST /owner/auth/logout` | Revokes the current session and clears the cookie. |
 | `GET /owner/settings` | Public status plus `weekly_hours` |
 | `PATCH /owner/settings` | `accepting` and/or `weekly_hours`. Each period is `{ weekday, start, end }`; Monday is `1`, Sunday is `7`. Times are `HH:mm`, with `24:00` allowed as an end. Separate periods represent breaks. |
 | `GET /owner/calendar?from=YYYY-MM-DD&until=YYYY-MM-DD` | Active `bookings` with contact details and active `blocks`. `until` is exclusive; at most 93 days. |
@@ -36,4 +49,18 @@ Use a logical database named `boss_appointments` on the existing Render Postgres
 
 The API stays unmounted unless both keys are valid. It never falls back to the shared database. It does not import or change the local Easy!Appointments prototype. The normal Render deployment still runs the shared migration command; verify it has no pending migrations or ledger repairs before merging or deploying this feature.
 
-The static frontend is served at `https://sc-boss-appointments.onrender.com`. Browser access from this origin is limited to the appointment API, without cookies. Do not expose the owner token to the public booking page.
+### Switch an existing site to owner login
+
+1. Apply [`002_owner_sessions.sql`](../apps/admin-api/sql/boss-appointments/002_owner_sessions.sql)
+   to the **dedicated** `boss_appointments` database as its owner. Leave `001_init.sql`
+   and the shared migration directory as-is.
+2. Deploy the API update. The representative page stays on
+   `https://sc-boss-appointments.onrender.com` and still uses the public API.
+3. As the operator, open
+   `https://paasrtsm-project.onrender.com/boss-appointments/owner/setup.html`,
+   enter the existing owner token and choose the login credentials. Share only
+   the username and password with the owner through a private channel.
+4. Test the new login, refresh and logout, then deploy the static site's
+   `/owner/` redirect. Existing owner bookmarks will lead to the new login.
+
+This transition does not require environment-variable changes.

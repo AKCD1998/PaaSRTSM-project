@@ -1,0 +1,74 @@
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+
+const prefix = "/boss-appointments/owner/";
+const api = "/api/boss-appointments/owner";
+const sessions = new Map();
+const cookieName = "fixture_owner";
+const cookieScope = `Path=${api}; HttpOnly; SameSite=Strict`;
+const files = {
+  "": ["index.html", "text/html"],
+  "owner.js": ["owner.js", "text/javascript"],
+  "owner.css": ["owner.css", "text/css"],
+  "setup.html": ["setup.html", "text/html"],
+  "setup.js": ["setup.js", "text/javascript"],
+};
+
+function json(res, status, value) {
+  return res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(value));
+}
+
+async function body(req) {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  return JSON.parse(text);
+}
+
+async function handleApi(req, res, pathname) {
+  const route = `${req.method} ${pathname.slice(api.length)}`;
+  const cookie = req.headers.cookie?.match(/(?:^|; )fixture_owner=([^;]+)/)?.[1];
+  if (route === "POST /auth/login") {
+    const { username, password } = await body(req);
+    if (username !== "boss-fixture" || password !== "fixture-password") {
+      return json(res, 401, { error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" });
+    }
+    const id = randomUUID();
+    sessions.set(id, { accepting: true });
+    return res.writeHead(204, { "Set-Cookie": `${cookieName}=${id}; ${cookieScope}; Max-Age=604800` }).end();
+  }
+  if (route === "POST /auth/logout") {
+    sessions.delete(cookie);
+    return res.writeHead(204, { "Set-Cookie": `${cookieName}=; ${cookieScope}; Max-Age=0` }).end();
+  }
+  const session = sessions.get(cookie);
+  if (!session) return json(res, 401, { error: "Unauthorized" });
+  if (route === "GET /calendar") return json(res, 200, { bookings: [], blocks: [] });
+  if (route === "PATCH /settings") session.accepting = (await body(req)).accepting;
+  if (route === "GET /settings" || route === "PATCH /settings") {
+    return json(res, 200, {
+      accepting: session.accepting,
+      first_date: "2026-12-07",
+      last_date: "2027-01-06",
+      weekly_hours: [{ weekday: 1, start: "09:00", end: "17:00" }],
+    });
+  }
+  return json(res, 404, { error: "Unexpected test request" });
+}
+
+createServer(async (req, res) => {
+  const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+  if (pathname.startsWith(`${api}/`)) {
+    try {
+      return await handleApi(req, res, pathname);
+    } catch {
+      return json(res, 400, { error: "Invalid test request" });
+    }
+  }
+  const asset = pathname.startsWith(prefix) && Object.hasOwn(files, pathname.slice(prefix.length)) ?
+    files[pathname.slice(prefix.length)] : null;
+  if (!asset) return res.writeHead(404).end();
+  const [file, type] = asset;
+  const content = await readFile(new URL(`../owner-web/${file}`, import.meta.url));
+  return res.writeHead(200, { "Content-Type": `${type}; charset=utf-8` }).end(content);
+}).listen(4174, "127.0.0.1");

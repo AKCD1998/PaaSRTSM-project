@@ -1,5 +1,6 @@
 "use strict";
 
+const path = require("node:path");
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const { loadConfig } = require("./config");
@@ -226,7 +227,18 @@ function createApp(overrides = {}) {
   }));
   const bossAppointmentsDb = createBossAppointmentsDbPool(config.bossAppointmentsDatabaseUrl);
   const bossAppointments = createBossAppointmentsRouter({ config, db: bossAppointmentsDb });
-  if (bossAppointments) app.use("/api/boss-appointments", bossAppointments);
+  if (bossAppointments) {
+    app.use("/api/boss-appointments", bossAppointments);
+    app.use("/boss-appointments/owner", express.static(path.join(__dirname, "../owner-web"), {
+      setHeaders(res) {
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("Content-Security-Policy",
+          "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+      },
+    }));
+  }
   app.use("/api/stock-count-jobs", createStockCountJobsRouter({ config, db }));
   app.use("/api/store-close-jobs-001", createStoreClose001Router({ config, db }));
   app.use("/api/store-close-jobs-003", createStoreClose003Router({ config, db }));

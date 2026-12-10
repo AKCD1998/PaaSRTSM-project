@@ -1,18 +1,24 @@
 "use strict";
 
 const { createHash, createHmac, timingSafeEqual } = require("node:crypto");
+const cookieParser = require("cookie-parser");
 const express = require("express");
 const { AppointmentError, UNAVAILABLE, createBossAppointmentsService } = require("../services/bossAppointments");
+const { createBossAppointmentsOwnerAuth, SESSION_AGE_MS } = require("../services/bossAppointmentsOwnerAuth");
 const { scpdaClientIp: getClientIp } = require("../services/scpdaClientIp");
 
 const TOKEN = /^[A-Za-z0-9_-]{43,128}$/;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const OWNER_ORIGIN = "https://paasrtsm-project.onrender.com";
+const SESSION_COOKIE = "__Secure-sc_boss_owner";
+const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/api/boss-appointments/owner" };
 
 function createBossAppointmentsRouter({ config, db }) {
   const token = config.bossAppointmentsOwnerToken;
   if (!db || !token || !TOKEN.test(token)) return null;
 
   const service = createBossAppointmentsService(db);
+  const auth = createBossAppointmentsOwnerAuth(db);
   const ownerDigest = createHash("sha256").update(token).digest();
   const router = express.Router();
   const owner = express.Router();
@@ -42,15 +48,45 @@ function createBossAppointmentsRouter({ config, db }) {
     return res.status(201).json(await service.reserve(req.body));
   }));
 
-  owner.use((req, res, next) => {
-    // Admin/staff web accounts can share a password by role; use a separate owner credential.
+  const validBootstrapToken = (req) => {
     const header = req.get("Authorization") || "";
     const match = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(header);
-    if (!match || !timingSafeEqual(ownerDigest, createHash("sha256").update(match[1]).digest())) {
-      return res.status(401).json({ error: "Unauthorized" });
+    return Boolean(match && timingSafeEqual(ownerDigest, createHash("sha256").update(match[1]).digest()));
+  };
+  const requireOwnerOrigin = (req, res, next) => {
+    if (req.get("Origin") !== OWNER_ORIGIN) return res.status(403).json({ error: "Forbidden" });
+    return next();
+  };
+  const unauthorized = (_req, res) => res.status(401).json({ error: "Unauthorized" });
+
+  owner.use(cookieParser());
+  owner.post("/auth/setup", requireOwnerOrigin, (req, res, next) =>
+    validBootstrapToken(req) ? next() : unauthorized(req, res), requireJson, run(async (req, res) => {
+    if (await auth.hasOwner()) throw new AppointmentError(409, "ตั้งบัญชีหัวหน้าแล้ว");
+    await auth.createOwner(req.body);
+    return res.sendStatus(201);
+  }));
+  owner.post("/auth/login", requireOwnerOrigin, requireJson, run(async (req, res) => {
+    const clientHash = createHmac("sha256", token).update(`owner-login-ip:${getClientIp(req)}`).digest("hex");
+    if (!await service.recordAttempt(clientHash)) {
+      return res.set("Retry-After", "60").status(429).json({ error: "ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอ 1 นาที" });
     }
-    next();
-  });
+    const session = await auth.login(req.body);
+    if (!session) return res.status(401).json({ error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" });
+    return res.cookie(SESSION_COOKIE, session, { ...cookieOptions, maxAge: SESSION_AGE_MS }).sendStatus(204);
+  }));
+  owner.post("/auth/logout", requireOwnerOrigin, run(async (req, res) => {
+    await auth.logout(req.cookies[SESSION_COOKIE]);
+    return res.clearCookie(SESSION_COOKIE, cookieOptions).sendStatus(204);
+  }));
+  owner.use(run(async (req, res, next) => {
+    if (await auth.hasSession(req.cookies[SESSION_COOKIE])) {
+      return req.method === "GET" || req.method === "HEAD" ? next() : requireOwnerOrigin(req, res, next);
+    }
+    // Preserve the existing owner until the new account has been set up.
+    if (validBootstrapToken(req) && !await auth.hasOwner()) return next();
+    return unauthorized(req, res);
+  }));
   owner.param("id", (req, res, next, id) => UUID.test(id) ? next() : notFound(req, res));
   owner.get("/settings", run(async (_req, res) => res.json(await service.settings(true))));
   owner.patch("/settings", requireJson, run(async (req, res) => res.json(await service.updateSettings(req.body))));
