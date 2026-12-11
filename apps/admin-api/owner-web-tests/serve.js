@@ -65,6 +65,7 @@ async function handleApi(req, res, pathname) {
         all_day: true, source: "google",
       }].filter(item => item.start < query.get("until") && item.end > query.get("from")),
       google_sync: { read_status: "partial", pending: 1 },
+      google_calendar_id: "appointment-fixture@group.calendar.google.com",
     });
   }
   if (route === "PATCH /settings") session.accepting = (await body(req)).accepting;

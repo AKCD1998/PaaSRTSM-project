@@ -217,7 +217,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
         report.read_status = "unavailable";
         visibleEvents = [];
       }
-      return { ...base, google_events: visibleEvents, google_sync: report };
+      return { ...base, google_events: visibleEvents, google_sync: report, google_calendar_id: config.writeCalendarId };
     },
 
     workOnce,

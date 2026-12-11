@@ -240,12 +240,13 @@ function createApp(overrides = {}) {
   if (bossAppointments) {
     app.use("/api/boss-appointments", bossAppointments);
     app.use("/boss-appointments/owner", express.static(path.join(__dirname, "../owner-web"), {
-      setHeaders(res) {
+      setHeaders(res, file) {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Referrer-Policy", "no-referrer");
+        const calendarFrame = path.basename(file) === "index.html" ? "; frame-src https://calendar.google.com" : "";
         res.setHeader("Content-Security-Policy",
-          "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+          `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'${calendarFrame}`);
       },
     }));
   }
