@@ -103,6 +103,7 @@ async function availability(db, date) {
                AND NOT EXISTS (
                  SELECT 1 FROM boss_appointments.bookings AS booking
                  WHERE booking.canceled_at IS NULL
+                   AND booking.starts_at <> slot.start
                    AND booking.starts_at > slot.start - interval '30 minutes'
                    AND booking.starts_at < slot.start + interval '30 minutes'
                )
@@ -234,7 +235,7 @@ function createBossAppointmentsService(db, google = null) {
           SELECT to_jsonb(booking) FROM (
             SELECT ${bookingColumns} FROM boss_appointments.bookings
             WHERE canceled_at IS NULL AND starts_at >= $1::date AND starts_at < $2::date
-            ORDER BY starts_at
+            ORDER BY starts_at, created_at, id
           ) booking
         ) AS bookings,
         ARRAY(

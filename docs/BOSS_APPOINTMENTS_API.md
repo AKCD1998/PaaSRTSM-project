@@ -10,7 +10,7 @@ Base: `/api/boss-appointments` on `admin-api`. This is the backend for นัด
 | `GET /slots?date=YYYY-MM-DD` | `{ "times": ["09:00", "09:30"] }` |
 | `POST /bookings` | Send JSON `{ date, time, name, company, phone }`; returns `201` with `{ date, start, end }` only |
 
-The booking endpoints return `403` when closed, `409` when a slot is taken, and `429` when the booking attempt limit is reached. The API does not send email or SMS.
+Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. The booking endpoints return `403` when closed, `409` when the selected start is outside the current availability, and `429` when the booking attempt limit is reached. The API does not send email or SMS.
 
 ## Owner routes
 
@@ -69,3 +69,11 @@ The API stays unmounted unless both keys are valid. It never falls back to the s
    `/owner/` redirect. Existing owner bookmarks will lead to the new login.
 
 This transition does not require environment-variable changes.
+
+### Enable shared time slots
+
+Before deploying the API that exposes shared slots, apply
+[`004_allow_shared_appointment_slots.sql`](../apps/admin-api/sql/boss-appointments/004_allow_shared_appointment_slots.sql)
+as the owner of the dedicated `boss_appointments` database. It replaces the
+unique index with a non-unique partial index and keeps every booking and setting.
+The shared `npm run db:migrate` only scans the root migrations directory.
