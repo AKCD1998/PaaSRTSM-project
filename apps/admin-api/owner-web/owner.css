@@ -76,8 +76,8 @@ button { cursor: pointer; justify-self: start; color: white; background: var(--p
 button.secondary { color: var(--primary); background: #fff; }
 button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 :focus-visible { outline: 3px solid #111527; outline-offset: 3px; }
-button.ghost { justify-self: end; min-height: 0; padding: .45rem 1rem; color: var(--primary); background: #fff; border-color: var(--border); font-size: .9rem; font-weight: 650; box-shadow: 0 1px 2px rgba(17, 21, 39, .06); }
-button.ghost:hover { background: var(--tint); border-color: var(--primary); }
+button.ghost { justify-self: end; min-height: 0; padding: .45rem 1rem; color: #fff; background: #c2263c; border-color: #c2263c; font-size: .9rem; font-weight: 650; box-shadow: 0 1px 2px rgba(17, 21, 39, .12); }
+button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 .notice { position: fixed; z-index: 100; top: 1rem; left: 50%; transform: translateX(-50%); width: min(100% - 2rem, 62rem); margin: 0; padding: .85rem 1.1rem; border-radius: .6rem; background: var(--brand-yellow); color: #111527; opacity: .5; box-shadow: 0 10px 30px rgba(17, 21, 39, .18); }
 .notice.error { color: #7a172e; background: #ffeeef; }
 .event { display: grid; gap: .45rem; padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; }
@@ -104,6 +104,19 @@ button.ghost:hover { background: var(--tint); border-color: var(--primary); }
 .calendar-filter { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
 .calendar-filter label { width: 10rem; }
 
+.period-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.period-row > label { flex: 1 1 8.5rem; }
+.period-actions { display: flex; align-items: center; gap: .45rem; }
+.period-actions button { min-height: 2.75rem; }
+button.gear { width: 2.75rem; padding: 0; display: inline-grid; place-items: center; border: 0; background: none; color: #111527; }
+button.gear svg { width: 1.7rem; height: 1.7rem; }
+button.gear:hover { color: var(--primary); }
+button.bin { width: 2.75rem; padding: 0; display: inline-grid; place-items: center; background: #c2263c; border-color: #c2263c; color: #fff; }
+button.bin svg { width: 1.35rem; height: 1.35rem; }
+button.bin:hover { background: #a71e32; border-color: #a71e32; }
+button.cancel-edit { background: #fff; border-color: var(--border); color: var(--muted); font-size: .9rem; }
+button.cancel-edit:hover { border-color: var(--primary); color: var(--primary); }
+
 @media (max-width: 45rem) {
   main.login-mode { margin-top: 1.75rem; }
   main.login-mode .landing {
@@ -113,6 +126,7 @@ button.ghost:hover { background: var(--tint); border-color: var(--primary); }
     gap: 1.2rem;
   }
   main.login-mode #login { justify-self: stretch; width: 100%; }
+  .period-row > label { flex: 1 1 100%; }
   .summary-block { flex-basis: 100%; }
   .summary-status { justify-items: start; text-align: left; }
   .summary-status .row { justify-content: flex-start; }

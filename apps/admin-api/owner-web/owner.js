@@ -76,7 +76,18 @@ function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
   row.querySelector('[name="weekday"]').value = weekday;
   row.querySelector('[name="start"]').value = start;
   row.querySelector('[name="end"]').value = end;
-  row.querySelector("button").addEventListener("click", () => row.remove());
+  const gear = row.querySelector(".gear");
+  const bin = row.querySelector(".bin");
+  const cancel = row.querySelector(".cancel-edit");
+  const openActions = opened => {
+    gear.hidden = opened;
+    bin.hidden = !opened;
+    cancel.hidden = !opened;
+    gear.setAttribute("aria-expanded", String(opened));
+  };
+  gear.addEventListener("click", () => openActions(true));
+  cancel.addEventListener("click", () => openActions(false));
+  bin.addEventListener("click", () => row.remove());
   hours.append(row);
 }
 
