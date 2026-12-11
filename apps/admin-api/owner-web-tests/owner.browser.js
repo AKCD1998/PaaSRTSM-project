@@ -134,32 +134,87 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
 
   const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
   const dateHeadings = agenda.locator(".agenda-day h3 time");
-  const all = agenda.getByRole("button", { name: "ช่วงรับนัด" });
   const today = agenda.getByRole("button", { name: "วันนี้" });
-  const week = agenda.getByRole("button", { name: "7 วันข้างหน้า" });
-  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(agenda.getByRole("button", { name: "ช่วงรับนัด", exact: true })).toHaveCount(0);
+  await expect(agenda.getByRole("button", { name: "7 วันข้างหน้า", exact: true })).toHaveCount(0);
+  await expect(today).toHaveAttribute("aria-pressed", "false");
   await expect(dateHeadings).toHaveCount(3);
   await expect(dateHeadings.nth(0)).toHaveAttribute("datetime", "2026-12-07");
   await expect(dateHeadings.nth(2)).toHaveAttribute("datetime", "2026-12-15");
-  const hours = await page.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" }).boundingBox();
-  expect((await agenda.boundingBox()).y).toBeLessThan(hours.y);
+  await expect(page.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" })).toBeHidden();
+  await expect(page.locator("#calendar-period")).toHaveCount(0);
 
   await today.click();
   await expect(today).toHaveAttribute("aria-pressed", "true");
   await expect(dateHeadings).toHaveCount(1);
   await expect(agenda.locator(".agenda-day article")).toHaveCount(2);
-  await week.click();
-  await expect(dateHeadings).toHaveCount(2);
-  await expect(agenda.getByText("Later Visitor", { exact: false })).toHaveCount(0);
+  await today.click();
+  await expect(dateHeadings).toHaveCount(3);
 
   await agenda.getByText("กำหนดช่วงวันที่", { exact: true }).click();
   await agenda.getByLabel("ตั้งแต่วันที่", { exact: true }).fill("2026-12-15");
   await agenda.getByLabel("ถึงวันที่", { exact: true }).fill("2026-12-15");
   await agenda.getByRole("button", { name: "โหลดรายการ" }).click();
-  await expect(week).toHaveAttribute("aria-pressed", "false");
+  await expect(today).toHaveAttribute("aria-pressed", "false");
   await expect(dateHeadings).toHaveCount(1);
   await expect(agenda.getByText("Later Visitor", { exact: false })).toBeVisible();
   await expect(agenda.getByText("14:00–14:30 น.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+});
+
+test("calendar mode shows the selected day's names and counts beside the Google agenda", async ({ page, context }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await context.route(url => url.origin === "https://calendar.google.com" && url.pathname === "/calendar/embed",
+    route => route.fulfill({ contentType: "text/html", body: "<h1>Embedded schedule fixture</h1>" }));
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+  const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
+  const mode = agenda.getByRole("button", { name: "ปฏิทิน", exact: true });
+  const search = agenda.getByRole("searchbox", { name: "ค้นหารายการนัด" });
+  const frame = page.locator("#google-calendar-frame");
+  const day = page.locator("#calendar-day-view");
+  const date = day.getByLabel("วันที่ต้องการดู");
+  const count = day.locator("#calendar-day-count");
+  await expect(mode).toHaveCSS("background-color", "rgb(252, 255, 89)");
+  await expect(mode).toHaveCSS("color", "rgb(17, 17, 17)");
+  await expect(frame).not.toHaveAttribute("src");
+  await search.fill("later visitor");
+  await mode.click();
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  await expect(search).toBeHidden();
+  await expect(date).toHaveValue("2026-12-07");
+  await expect(count).toHaveText("1 นัด · 1 รายการจาก Google Calendar");
+  await expect(day.getByText("Fixture Visitor · Fixture Company", { exact: true })).toBeVisible();
+  await expect(day.getByText("09:00–09:30 น.", { exact: true })).toBeVisible();
+  const embed = new URL(await frame.getAttribute("src"));
+  expect(embed.origin + embed.pathname).toBe("https://calendar.google.com/calendar/embed");
+  expect(embed.searchParams.get("src")).toBe("appointment-fixture@group.calendar.google.com");
+  expect(embed.searchParams.get("mode")).toBe("AGENDA");
+  expect(embed.searchParams.get("dates")).toBe("20261207/20261208");
+  await frame.scrollIntoViewIfNeeded();
+  await expect(frame.contentFrame().getByRole("heading", { name: "Embedded schedule fixture" })).toBeVisible();
+
+  await day.getByRole("button", { name: "วันถัดไป" }).click();
+  await expect(date).toHaveValue("2026-12-08");
+  await expect(count).toHaveText("1 นัด");
+  await expect(day.getByText("Tomorrow Visitor", { exact: false })).toBeVisible();
+  await expect(day.getByRole("link", { name: "เปิดใน Google Calendar" }))
+    .toHaveAttribute("href", "https://calendar.google.com/calendar/r/day/2026/12/08");
+  expect(new URL(await frame.getAttribute("src")).searchParams.get("dates")).toBe("20261208/20261209");
+
+  await date.fill("2026-12-09");
+  await date.blur();
+  await expect(count).toHaveText("0 นัด");
+  await expect(day.getByText("ไม่มีนัดหรือช่วงบล็อกในวันนี้")).toBeVisible();
+  await day.getByRole("button", { name: "วันก่อนหน้า" }).click();
+  await expect(date).toHaveValue("2026-12-08");
+  await agenda.getByRole("button", { name: "วันนี้", exact: true }).click();
+  await expect(date).toHaveValue("2026-12-07");
+  await mode.click();
+  await expect(mode).toHaveAttribute("aria-pressed", "false");
+  await expect(frame).not.toHaveAttribute("src");
+  await expect(search).toHaveValue("later visitor");
+  await expect(agenda.getByText("Later Visitor", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 });
 
@@ -215,6 +270,7 @@ test("the agenda scrolls after three cards and searches within the loaded dates"
 test("weekly hour rows keep the delete action behind the gear until it is opened", async ({ page }) => {
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);
+  await page.getByRole("link", { name: "ตั้งค่า", exact: true }).click();
   const row = page.locator(".period-row").first();
   const gear = row.getByRole("button", { name: "ตัวเลือกช่วงเวลา" });
   const bin = row.getByRole("button", { name: "ลบช่วงนี้" });
@@ -229,4 +285,49 @@ test("weekly hour rows keep the delete action behind the gear until it is opened
   await cancel.click();
   await expect(gear).toBeVisible();
   await expect(bin).toBeHidden();
+});
+
+test("settings stay separate from the agenda and editing a block opens them", async ({ page, context }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await context.route("**/api/boss-appointments/owner/calendar?**", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, blocks: [
+      { id: "fixture-block", start: "2026-12-08T10:00", end: "2026-12-08T12:00" },
+    ] } });
+  });
+  await page.goto(ownerPage);
+  const settingsLink = page.getByRole("link", { name: "ตั้งค่า", exact: true });
+  const settings = page.getByRole("region", { name: "ตั้งค่า", exact: true });
+  const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
+  await expect(settingsLink).toBeHidden();
+  await submitLogin(page, credentials.password);
+  await expect(agenda).toBeVisible();
+  await expect(settings).toBeHidden();
+  await expect(settingsLink).toHaveCSS("background-color", "rgb(255, 171, 72)");
+  await expect(settingsLink).toHaveCSS("color", "rgb(17, 17, 17)");
+  await settingsLink.click();
+  await expect(page).toHaveURL(/#settings$/);
+  await expect(settingsLink).toHaveAttribute("aria-current", "page");
+  await expect(agenda).toBeHidden();
+  await expect(settings.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "บล็อกวันหรือเวลา" })).toBeVisible();
+  if (testInfo.project.use.isMobile) {
+    const start = await settings.locator('#block-form [name="start"]').boundingBox();
+    const end = await settings.locator('#block-form [name="end"]').boundingBox();
+    expect(end.y).toBeGreaterThan(start.y + start.height);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+
+  await page.reload();
+  await expect(settings).toBeVisible();
+  await settings.getByRole("link", { name: "กลับไปตารางนัด" }).click();
+  await expect(agenda).toBeVisible();
+  await agenda.getByRole("button", { name: "แก้ไขช่วงบล็อก" }).click();
+  await expect(settings.getByRole("heading", { name: "แก้ไขช่วงบล็อก" })).toBeVisible();
+  await expect(settings.locator('#block-form [name="start"]')).toHaveValue("2026-12-08T10:00");
+  await expect(settings.locator('#block-form [name="end"]')).toHaveValue("2026-12-08T12:00");
+  await page.goBack();
+  await expect(agenda).toBeVisible();
+  await expect(settings).toBeHidden();
 });

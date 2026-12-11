@@ -129,6 +129,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await assert.rejects(bossAppointmentsDb.query("CREATE TABLE public.not_allowed(x int)"), { code: "42501" });
   const api = request(app);
   await api.get("/boss-appointments/owner/").expect("Content-Security-Policy", /form-action 'none'/)
+    .expect("Content-Security-Policy", /frame-src https:\/\/calendar\.google\.com(?:;|$)/)
     .expect(200, /autocomplete="current-password"/);
   const owner = (method, path) => api[method](`${base}/owner${path}`).set("Authorization", `Bearer ${token}`);
   const status = (await api.get(base).expect(200)).body;
@@ -326,6 +327,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
 
     const combined = (await view().expect(200)).body;
     assert.equal(combined.google_sync.read_status, "ok");
+    assert.equal(combined.google_calendar_id, mock.writeCalendar);
     assert.equal(combined.bookings.length, 1);
     assert.equal(combined.bookings[0].source, "web");
     assert.deepEqual(combined.bookings[0].purposes, []);

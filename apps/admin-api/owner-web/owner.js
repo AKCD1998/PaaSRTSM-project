@@ -6,6 +6,11 @@ const manage = document.querySelector("#manage");
 const main = document.querySelector("main");
 const sessionPanel = document.querySelector("#session-panel");
 const logout = document.querySelector("#logout");
+const ownerHeaderActions = document.querySelector("#owner-header-actions");
+const settingsLink = document.querySelector("#settings-link");
+const settingsPage = document.querySelector("#owner-settings-page");
+const agendaPage = document.querySelector("#owner-agenda");
+const ownerSummary = document.querySelector(".landing .summary");
 const notice = document.querySelector("#notice");
 const overlay = document.querySelector("#action-overlay");
 const overlayText = overlay.querySelector(".overlay-text");
@@ -15,8 +20,17 @@ const calendar = document.querySelector("#calendar");
 const calendarScroll = document.querySelector("#calendar-scroll");
 const calendarSearch = document.querySelector("#calendar-search");
 const calendarResults = document.querySelector("#calendar-results");
-const calendarPeriod = document.querySelector("#calendar-period");
-const calendarPresets = document.querySelectorAll("[data-calendar-preset]");
+const calendarToday = document.querySelector("#calendar-today");
+const calendarMode = document.querySelector("#calendar-mode");
+const agendaListView = document.querySelector("#agenda-list-view");
+const calendarDayView = document.querySelector("#calendar-day-view");
+const calendarDay = document.querySelector("#calendar-day");
+const calendarDayTitle = document.querySelector("#calendar-day-title");
+const calendarDayCount = document.querySelector("#calendar-day-count");
+const calendarDayItems = document.querySelector("#calendar-day-items");
+const googleCalendarFrame = document.querySelector("#google-calendar-frame");
+const googleCalendarOpen = document.querySelector("#google-calendar-open");
+const googleCalendarNote = document.querySelector("#google-calendar-note");
 const googleSyncStatus = document.querySelector("#google-sync-status");
 const blockForm = document.querySelector("#block-form");
 const blockTitle = document.querySelector("#block-title");
@@ -34,6 +48,7 @@ let accepting = false;
 let blockId = "";
 let bookingWindow;
 let activeRange;
+let selectedDay;
 let calendarEvents = [];
 let busy = false;
 let noticeTimer = 0;
@@ -141,6 +156,17 @@ function clearBlockEditor() {
   stopEdit.hidden = true;
 }
 
+function showOwnerPage(scroll = false) {
+  const showSettings = !manage.hidden && window.location.hash === "#settings";
+  const changed = settingsPage.hidden === showSettings;
+  settingsPage.hidden = !showSettings;
+  agendaPage.hidden = showSettings;
+  ownerSummary.hidden = showSettings;
+  if (showSettings) settingsLink.setAttribute("aria-current", "page");
+  else settingsLink.removeAttribute("aria-current");
+  if (scroll && changed) window.scrollTo(0, 0);
+}
+
 function showLogin() {
   login.elements.password.value = "";
   loginTitle.after(notice);
@@ -148,13 +174,16 @@ function showLogin() {
   manage.hidden = true;
   main.classList.add("login-mode");
   sessionPanel.hidden = true;
-  logout.hidden = true;
+  ownerHeaderActions.hidden = true;
+  showOwnerPage();
   calendarEvents = [];
   calendarSearch.value = "";
   calendarResults.textContent = "";
   calendarResults.hidden = true;
   calendar.replaceChildren();
-  calendarPeriod.textContent = "";
+  calendarDayItems.replaceChildren();
+  selectedDay = undefined;
+  showCalendarView(false);
   showGoogleStatus();
   hours.replaceChildren();
   clearBlockEditor();
@@ -238,6 +267,8 @@ function calendarEvent(item, blocked) {
         blockForm.elements.end.value = item.end;
         blockTitle.textContent = "แก้ไขช่วงบล็อก";
         stopEdit.hidden = false;
+        window.location.hash = "settings";
+        showOwnerPage();
         blockForm.elements.start.focus();
       }),
       calendarButton("ยกเลิกบล็อก", () => {
@@ -245,7 +276,7 @@ function calendarEvent(item, blocked) {
         run(async () => {
           await owner(`/blocks/${item.id}`, { method: "DELETE" });
           if (blockId === item.id) clearBlockEditor();
-          await loadCalendar();
+          await refreshCalendar();
         }, "ยกเลิกบล็อกแล้ว");
       }, "danger"),
     );
@@ -282,7 +313,7 @@ function calendarEvent(item, blocked) {
       if (!window.confirm("ยกเลิกนัดนี้หรือไม่?")) return;
       run(async () => {
         await owner(`/bookings/${item.id}/cancel`, { method: "POST" });
-        await loadCalendar();
+        await refreshCalendar();
       }, "ยกเลิกนัดแล้ว");
     }, "danger"),
     callLink(item.phone),
@@ -329,6 +360,10 @@ function googleCalendarEvent(item) {
   card.append(title, time);
   addEventSource(card, "Google Calendar");
   return card;
+}
+
+function eventCard({ item, blocked }) {
+  return item.source === "google" ? googleCalendarEvent(item) : calendarEvent(item, blocked);
 }
 
 function showGoogleStatus(sync) {
@@ -408,7 +443,7 @@ function renderCalendar(resetScroll = false) {
       section.append(heading);
       days.append(section);
     }
-    section.append(item.source === "google" ? googleCalendarEvent(item) : calendarEvent(item, blocked));
+    section.append(eventCard({ item, blocked }));
   }
   if (!events.length) {
     const empty = document.createElement("p");
@@ -424,32 +459,82 @@ function renderCalendar(resetScroll = false) {
   sizeCalendarScroll();
 }
 
-function presetRange(preset) {
-  const { from, through } = bookingWindow;
-  const ends = { today: from, week: addDateDays(from, 6), window: through };
-  return { from, through: ends[preset], preset };
-}
-
-async function loadCalendar(range = activeRange) {
-  const { from, through, preset } = range;
+async function fetchCalendar(from, through) {
   const query = new URLSearchParams({ from, until: addDateDays(through, 1) });
-  const { bookings, blocks, google_events: googleEvents = [], google_sync: googleSync } = await owner(`/calendar?${query}`);
+  const {
+    bookings, blocks, google_events: googleEvents = [], google_sync: googleSync, google_calendar_id: googleId,
+  } = await owner(`/calendar?${query}`);
   showGoogleStatus(googleSync);
   const events = [
     ...bookings.map(item => ({ item, blocked: false })),
     ...blocks.map(item => ({ item, blocked: true })),
     ...googleEvents.map(item => ({ item, blocked: false })),
   ].sort((a, b) => a.item.start.localeCompare(b.item.start));
+  return { events, googleId };
+}
+
+async function loadCalendar(range = activeRange) {
+  const { from, through, preset } = range;
+  const { events } = await fetchCalendar(from, through);
   calendarEvents = events.map(event => searchableEvent(event, from));
   renderCalendar(range !== activeRange);
   activeRange = range;
-  calendarPeriod.textContent = from === through ? thaiDate.format(bangkokDate(from)) :
-    `${thaiDate.format(bangkokDate(from))} ถึง ${thaiDate.format(bangkokDate(through))}`;
   calendarForm.elements.from.value = from;
   calendarForm.elements.through.value = through;
-  for (const button of calendarPresets) {
-    button.setAttribute("aria-pressed", String(button.dataset.calendarPreset === preset));
+  calendarToday.setAttribute("aria-pressed", String(preset === "today"));
+}
+
+function showCalendarView(show) {
+  agendaListView.hidden = show;
+  calendarDayView.hidden = !show;
+  calendarMode.setAttribute("aria-pressed", String(show));
+  calendarToday.setAttribute("aria-pressed", String(show ? selectedDay === bookingWindow.from : activeRange?.preset === "today"));
+  if (!show) googleCalendarFrame.removeAttribute("src");
+}
+
+function updateGoogleFrame(id, date) {
+  googleCalendarOpen.href = `https://calendar.google.com/calendar/r/day/${date.replaceAll("-", "/")}`;
+  googleCalendarFrame.hidden = !id;
+  if (!id) {
+    googleCalendarFrame.removeAttribute("src");
+    googleCalendarNote.textContent = "ยังไม่มีปฏิทิน Google ที่เชื่อมกับหน้านี้";
+    return;
   }
+  const url = new URL("https://calendar.google.com/calendar/embed");
+  url.search = new URLSearchParams({
+    src: id, mode: "AGENDA", dates: `${date}/${addDateDays(date, 1)}`.replaceAll("-", ""),
+    hl: "th", ctz: "Asia/Bangkok", showTitle: "0", showNav: "0", showDate: "0",
+    showPrint: "0", showTabs: "0", showCalendars: "0", showTz: "0",
+  });
+  if (googleCalendarFrame.src !== url.href) googleCalendarFrame.src = url.href;
+  googleCalendarNote.textContent = "วาระ Google เริ่มจากวันที่เลือก หากไม่แสดง ให้เปิดใน Google Calendar ด้วยบัญชีที่ได้รับสิทธิ์";
+}
+
+async function loadCalendarDay(date) {
+  const { events, googleId } = await fetchCalendar(date, date);
+  selectedDay = date;
+  calendarDay.value = date;
+  calendarDayTitle.textContent = thaiDay.format(bangkokDate(date));
+  const googleCount = events.filter(({ item }) => item.source === "google").length;
+  const blockCount = events.filter(({ blocked }) => blocked).length;
+  const bookingCount = events.length - googleCount - blockCount;
+  const counts = [`${bookingCount} นัด`];
+  if (googleCount) counts.push(`${googleCount} รายการจาก Google Calendar`);
+  if (blockCount) counts.push(`${blockCount} ช่วงบล็อก`);
+  calendarDayCount.textContent = counts.join(" · ");
+  calendarDayItems.replaceChildren(...events.map(eventCard));
+  if (!events.length) {
+    const empty = document.createElement("p");
+    empty.className = "agenda-empty muted";
+    empty.textContent = "ไม่มีนัดหรือช่วงบล็อกในวันนี้";
+    calendarDayItems.append(empty);
+  }
+  calendarToday.setAttribute("aria-pressed", String(date === bookingWindow.from));
+  updateGoogleFrame(googleId, date);
+}
+
+function refreshCalendar() {
+  return calendarDayView.hidden ? loadCalendar() : loadCalendarDay(selectedDay);
 }
 
 async function loadOwner() {
@@ -458,13 +543,14 @@ async function loadOwner() {
   hours.replaceChildren();
   settings.weekly_hours.forEach(addPeriod);
   bookingWindow = { from: settings.first_date, through: settings.last_date };
-  await loadCalendar(presetRange("window"));
+  await loadCalendar(bookingWindow);
   main.prepend(notice);
   login.hidden = true;
   manage.hidden = false;
   main.classList.remove("login-mode");
   sessionPanel.hidden = false;
-  logout.hidden = false;
+  ownerHeaderActions.hidden = false;
+  showOwnerPage();
 }
 
 login.addEventListener("submit", (event) => {
@@ -522,7 +608,7 @@ blockForm.addEventListener("submit", (event) => {
   run(async () => {
     await owner(blockId ? `/blocks/${blockId}` : "/blocks", { method: blockId ? "PUT" : "POST", body });
     clearBlockEditor();
-    await loadCalendar();
+    await refreshCalendar();
   }, "บันทึกช่วงบล็อกแล้ว");
 });
 
@@ -535,11 +621,30 @@ calendarForm.addEventListener("submit", (event) => {
   }
   run(() => loadCalendar({ from, through }));
 });
-for (const button of calendarPresets) {
-  button.addEventListener("click", () => run(() => loadCalendar(presetRange(button.dataset.calendarPreset))));
-}
+calendarToday.addEventListener("click", () => run(() => {
+  const { from } = bookingWindow;
+  if (!calendarDayView.hidden) return loadCalendarDay(from);
+  return loadCalendar(activeRange.preset === "today" ? bookingWindow : { from, through: from, preset: "today" });
+}));
+calendarMode.addEventListener("click", () => run(async () => {
+  if (calendarDayView.hidden) {
+    await loadCalendarDay(selectedDay || activeRange.from);
+    showCalendarView(true);
+  } else {
+    await loadCalendar();
+    showCalendarView(false);
+  }
+}));
+document.querySelector("#calendar-prev").addEventListener("click", () => run(() => loadCalendarDay(addDateDays(selectedDay, -1))));
+document.querySelector("#calendar-next").addEventListener("click", () => run(() => loadCalendarDay(addDateDays(selectedDay, 1))));
+calendarDay.addEventListener("change", () => {
+  const date = calendarDay.value;
+  calendarDay.value = selectedDay;
+  if (date && date !== selectedDay) run(() => loadCalendarDay(date));
+});
 calendarSearch.addEventListener("input", () => renderCalendar(true));
 new ResizeObserver(sizeCalendarScroll).observe(calendar);
+window.addEventListener("hashchange", () => showOwnerPage(true));
 
 run(async () => {
   try {

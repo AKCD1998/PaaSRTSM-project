@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=11">
-  <script defer src="./owner.js?v=12"></script>
+  <link rel="stylesheet" href="./owner.css?v=12">
+  <script defer src="./owner.js?v=13"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -30,7 +30,10 @@
           </svg>
           <span>พบกับคุณทรงพล</span>
         </h1>
-        <button id="logout" class="ghost" type="button" hidden>ออกจากระบบ</button>
+        <div id="owner-header-actions" class="row owner-header-actions" hidden>
+          <button id="logout" class="ghost" type="button">ออกจากระบบ</button>
+          <a id="settings-link" class="settings-link" href="#settings">ตั้งค่า</a>
+        </div>
       </header>
       <form id="login" class="panel login-card" aria-labelledby="login-title" hidden>
         <h2 id="login-title">เข้าสู่ระบบ</h2>
@@ -67,52 +70,80 @@
       </section>
     </div>
     <div id="manage" hidden>
-      <section class="panel" aria-labelledby="calendar-title">
+      <section id="owner-agenda" class="panel" aria-labelledby="calendar-title">
         <div class="section-head">
           <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
-          <div class="row agenda-presets" role="group" aria-label="ช่วงวันที่">
-            <button type="button" class="secondary" data-calendar-preset="today" aria-pressed="false">วันนี้</button>
-            <button type="button" class="secondary" data-calendar-preset="week" aria-pressed="false">7 วันข้างหน้า</button>
-            <button type="button" class="secondary" data-calendar-preset="window" aria-pressed="false">ช่วงรับนัด</button>
+          <div class="row agenda-actions">
+            <button id="calendar-today" type="button" class="secondary" aria-pressed="false">วันนี้</button>
+            <button id="calendar-mode" type="button" aria-pressed="false" aria-controls="calendar-day-view">ปฏิทิน</button>
           </div>
         </div>
-        <details class="calendar-range">
-          <summary>กำหนดช่วงวันที่</summary>
-          <form id="calendar-form" class="calendar-filter">
-            <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
-            <label>ถึงวันที่ <input type="date" name="through" required></label>
-            <button type="submit">โหลดรายการ</button>
-          </form>
-        </details>
-        <p id="calendar-period" class="muted" aria-live="polite"></p>
-        <label class="calendar-search">ค้นหารายการนัด
-          <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
-        </label>
-        <p id="calendar-results" class="muted" role="status" hidden></p>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
-        <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
-          <div id="calendar" class="agenda-days"></div>
+        <div id="agenda-list-view" class="agenda-view">
+          <details class="calendar-range">
+            <summary>กำหนดช่วงวันที่</summary>
+            <form id="calendar-form" class="calendar-filter">
+              <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
+              <label>ถึงวันที่ <input type="date" name="through" required></label>
+              <button type="submit">โหลดรายการ</button>
+            </form>
+          </details>
+          <label class="calendar-search">ค้นหารายการนัด
+            <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
+          </label>
+          <p id="calendar-results" class="muted" role="status" hidden></p>
+          <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
+            <div id="calendar" class="agenda-days"></div>
+          </div>
+        </div>
+        <div id="calendar-day-view" class="agenda-view" hidden>
+          <div class="day-toolbar">
+            <div class="day-picker" role="group" aria-label="เปลี่ยนวันที่">
+              <button id="calendar-prev" type="button" class="secondary" aria-label="วันก่อนหน้า">‹</button>
+              <label>วันที่ต้องการดู <input id="calendar-day" type="date" required></label>
+              <button id="calendar-next" type="button" class="secondary" aria-label="วันถัดไป">›</button>
+            </div>
+            <a id="google-calendar-open" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
+          </div>
+          <div class="calendar-columns">
+            <section class="day-detail" aria-labelledby="calendar-day-title">
+              <h3 id="calendar-day-title"></h3>
+              <p id="calendar-day-count" class="muted" role="status"></p>
+              <div id="calendar-day-items" class="stack"></div>
+            </section>
+            <section class="day-detail" aria-label="วาระใน Google Calendar">
+              <h3>Google Calendar</h3>
+              <iframe id="google-calendar-frame" title="วาระใน Google Calendar" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
+              <p id="google-calendar-note" class="muted"></p>
+            </section>
+          </div>
         </div>
       </section>
-      <form id="hours-form" class="panel">
-        <h2>เวลารับนัดประจำสัปดาห์</h2>
-        <div id="hours" class="stack"></div>
-        <div class="row">
-          <button id="add-hour" class="secondary" type="button">เพิ่มช่วงเวลา</button>
-          <button type="submit">บันทึกเวลา</button>
+      <section id="owner-settings-page" aria-labelledby="settings-title" hidden>
+        <div class="section-head settings-head">
+          <h2 id="settings-title">ตั้งค่า</h2>
+          <a class="back-to-agenda" href="#appointments">กลับไปตารางนัด</a>
         </div>
-      </form>
-      <form id="block-form" class="panel">
-        <h2 id="block-title">บล็อกวันหรือเวลา</h2>
-        <div class="form-row">
-          <label>เริ่ม <input type="datetime-local" name="start" required></label>
-          <label>สิ้นสุด <input type="datetime-local" name="end" required></label>
-        </div>
-        <div class="row">
-          <button type="submit">บันทึกช่วงบล็อก</button>
-          <button id="stop-edit" type="button" class="secondary" hidden>เลิกแก้ไข</button>
-        </div>
-      </form>
+        <form id="hours-form" class="panel">
+          <h3>เวลารับนัดประจำสัปดาห์</h3>
+          <div id="hours" class="stack"></div>
+          <div class="row">
+            <button id="add-hour" class="secondary" type="button">เพิ่มช่วงเวลา</button>
+            <button type="submit">บันทึกเวลา</button>
+          </div>
+        </form>
+        <form id="block-form" class="panel">
+          <h3 id="block-title">บล็อกวันหรือเวลา</h3>
+          <div class="form-row">
+            <label>เริ่ม <input type="datetime-local" name="start" required></label>
+            <label>สิ้นสุด <input type="datetime-local" name="end" required></label>
+          </div>
+          <div class="row">
+            <button type="submit">บันทึกช่วงบล็อก</button>
+            <button id="stop-edit" type="button" class="secondary" hidden>เลิกแก้ไข</button>
+          </div>
+        </form>
+      </section>
     </div>
     <noscript>โปรดเปิด JavaScript เพื่อใช้ระบบนัดหมาย</noscript>
   </main>
