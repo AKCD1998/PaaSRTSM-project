@@ -1,6 +1,7 @@
 "use strict";
 
 const login = document.querySelector("#login");
+const loginTitle = document.querySelector("#login-title");
 const manage = document.querySelector("#manage");
 const main = document.querySelector("main");
 const sessionPanel = document.querySelector("#session-panel");
@@ -130,6 +131,7 @@ function clearBlockEditor() {
 
 function showLogin() {
   login.elements.password.value = "";
+  loginTitle.after(notice);
   login.hidden = false;
   manage.hidden = true;
   main.classList.add("login-mode");
@@ -330,6 +332,7 @@ async function loadOwner() {
   calendarForm.elements.from.value = settings.first_date;
   calendarForm.elements.until.value = addDateDays(settings.last_date, 1);
   await loadCalendar();
+  main.prepend(notice);
   login.hidden = true;
   manage.hidden = false;
   main.classList.remove("login-mode");
