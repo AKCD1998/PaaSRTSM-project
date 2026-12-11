@@ -32,7 +32,8 @@ test("owner uses a password and stays signed in after refreshing while the sessi
   expect(loginRequests).toBe(2);
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
   await page.locator("#toggle").click();
-  await expect(page.locator("#accepting")).toHaveText("ปิดรับนัด");
+  await expect(page.locator("#toggle")).toContainText("สถานะ : ปิดรับนัด");
+  await expect(page.locator("#toggle")).toHaveClass(/closed/);
   await context.clearCookies({ name: "fixture_owner" });
   await page.reload();
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();

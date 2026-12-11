@@ -5,43 +5,60 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css">
+  <link rel="stylesheet" href="./owner.css?v=5">
   <script defer src="./owner.js"></script>
 </head>
 <body>
   <main>
-    <header>
-      <p class="eyebrow">SC GROUP · นัดหมายสำนักงานใหญ่</p>
-      <h1>จัดการนัดพบหัวหน้า</h1>
-    </header>
-    <section class="panel" aria-labelledby="share-title">
-      <h2 id="share-title">ลิงก์สำหรับผู้แทน</h2>
-      <div class="row">
-        <button id="share" type="button">แชร์ลิงก์จองนัด</button>
-        <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
-        <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
-      </div>
-      <p id="share-status" class="muted" role="status"></p>
-    </section>
     <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
-    <form id="login" class="panel" hidden>
-      <h2>เข้าสู่หน้าจัดการนัด</h2>
-      <p class="muted">ระบบจะจำการเข้าสู่ระบบบนเบราว์เซอร์นี้เป็นเวลา 7 วัน</p>
-      <label>ชื่อผู้ใช้ <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
-      <label>รหัสผ่าน <input name="password" type="password" autocomplete="current-password" required></label>
-      <button type="submit">เข้าสู่ระบบ</button>
-    </form>
-    <div id="manage" hidden>
-      <section class="panel">
-        <div class="row spread">
-          <h2 id="accepting"></h2>
-          <button id="logout" class="secondary" type="button">ออกจากระบบ</button>
+    <div class="landing">
+      <header>
+        <h1>
+          <svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true" focusable="false">
+            <path d="M8.5 24 19 8" fill="none" stroke="#0000fe" stroke-width="7" stroke-linecap="round"/>
+            <path d="M24.5 24h.2" fill="none" stroke="#fcff59" stroke-width="7" stroke-linecap="round"/>
+          </svg>
+          <span>พบกับคุณทรงพล</span>
+        </h1>
+        <button id="logout" class="ghost" type="button" hidden>ออกจากระบบ</button>
+      </header>
+      <form id="login" class="panel login-card" hidden>
+        <h2>เข้าสู่ระบบ</h2>
+        <label>ชื่อผู้ใช้
+          <input name="username" placeholder="กรอกชื่อผู้ใช้" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
+        </label>
+        <label>รหัสผ่าน
+          <input name="password" type="password" placeholder="กรอกรหัสผ่าน" autocomplete="current-password" required>
+        </label>
+        <label class="check">
+          <input name="remember" type="checkbox" checked>
+          ให้ฉันอยู่ในระบบต่อไป
+        </label>
+        <button type="submit" class="login-submit">เข้าสู่ระบบ</button>
+      </form>
+      <section class="panel summary" aria-label="ลิงก์สำหรับผู้แทน">
+        <div class="summary-block">
+          <h2>ลิงก์สำหรับผู้แทน</h2>
+          <div class="row">
+            <button id="share" type="button">แชร์ลิงก์จองนัด</button>
+            <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
+            <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
+          </div>
+          <p id="share-status" class="muted" role="status"></p>
         </div>
-        <button id="toggle" type="button"></button>
+        <div id="session-panel" class="summary-block summary-status" hidden>
+          <div class="row">
+            <button id="toggle" class="status-toggle" type="button">
+              <svg class="status-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+              <span id="toggle-label" aria-live="polite">สถานะ : เปิดรับนัด</span>
+            </button>
+          </div>
+        </div>
       </section>
+    </div>
+    <div id="manage" hidden>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>
-        <p class="muted">เพิ่มหลายช่วงในวันเดียวกันได้เพื่อเว้นพัก เวลาสิ้นสุดใช้ 24:00 ได้</p>
         <div id="hours" class="stack"></div>
         <div class="row">
           <button id="add-hour" class="secondary" type="button">เพิ่มช่วงเวลา</button>
@@ -60,12 +77,14 @@
         </div>
       </form>
       <section class="panel" aria-labelledby="calendar-title">
-        <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
-        <form id="calendar-form" class="form-row">
-          <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
-          <label>ถึงก่อนวันที่ <input type="date" name="until" required></label>
-          <button type="submit">โหลดรายการ</button>
-        </form>
+        <div class="section-head">
+          <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
+          <form id="calendar-form" class="calendar-filter">
+            <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
+            <label>ถึงก่อนวันที่ <input type="date" name="until" required></label>
+            <button type="submit">โหลดรายการ</button>
+          </form>
+        </div>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
         <div id="calendar" class="stack"></div>
       </section>
@@ -73,7 +92,7 @@
     <noscript>โปรดเปิด JavaScript เพื่อใช้ระบบนัดหมาย</noscript>
   </main>
   <template id="weekly-period">
-    <div class="form-row">
+    <div class="period-row">
       <label>วัน <select name="weekday">
         <option value="1">จันทร์</option><option value="2">อังคาร</option><option value="3">พุธ</option>
         <option value="4">พฤหัสบดี</option><option value="5">ศุกร์</option><option value="6">เสาร์</option>
@@ -81,7 +100,15 @@
       </select></label>
       <label>เริ่ม <input name="start" type="time" required></label>
       <label>สิ้นสุด (HH:mm) <input name="end" placeholder="17:00" pattern="(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)" maxlength="5" required></label>
-      <button class="secondary" type="button">นำช่วงนี้ออก</button>
+      <div class="period-actions">
+        <button class="gear" type="button" aria-label="ตัวเลือกช่วงเวลา" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.24-1.12.55-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.39 1.04.7 1.62.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.24 1.12-.55 1.62-.94l2.39.96c.21.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>
+        </button>
+        <button class="bin" type="button" aria-label="ลบช่วงนี้" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3h6l1 1h4v2H4V4h4l1-1Zm-3 5h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 8Zm3 3v9h2v-9H9Zm4 0v9h2v-9h-2Z"/></svg>
+        </button>
+        <button class="cancel-edit" type="button" hidden>ยกเลิกการตั้งค่า</button>
+      </div>
     </div>
   </template>
 </body>

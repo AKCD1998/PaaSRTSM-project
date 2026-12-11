@@ -201,6 +201,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   for (const attribute of ["Max-Age=604800", "HttpOnly", "Secure", "SameSite=Strict", `Path=${base}/owner`]) {
     assert.ok(header.split("; ").includes(attribute));
   }
+  const shortResponse = await auth("login").send({ ...credentials, remember: false }).expect(204);
+  assert.ok(!shortResponse.headers["set-cookie"][0].includes("Max-Age="));
   const sessionCookie = header.split(";")[0];
   const settingsWith = (value) => api.get(`${base}/owner/settings`).set("Cookie", value);
   await settingsWith(sessionCookie).expect(200);

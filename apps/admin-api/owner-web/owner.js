@@ -2,6 +2,9 @@
 
 const login = document.querySelector("#login");
 const manage = document.querySelector("#manage");
+const main = document.querySelector("main");
+const sessionPanel = document.querySelector("#session-panel");
+const logout = document.querySelector("#logout");
 const notice = document.querySelector("#notice");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
@@ -11,12 +14,14 @@ const blockForm = document.querySelector("#block-form");
 const blockTitle = document.querySelector("#block-title");
 const stopEdit = document.querySelector("#stop-edit");
 const toggle = document.querySelector("#toggle");
+const toggleLabel = document.querySelector("#toggle-label");
 const shareStatus = document.querySelector("#share-status");
 const bookingUrl = document.querySelector("#booking-link").href;
 
 let accepting = false;
 let blockId = "";
 let busy = false;
+let noticeTimer = 0;
 
 async function owner(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
@@ -34,9 +39,11 @@ async function owner(path, { method = "GET", body } = {}) {
 }
 
 function showNotice(text = "", error = false) {
+  clearTimeout(noticeTimer);
   notice.textContent = text;
   notice.hidden = !text;
   notice.classList.toggle("error", error);
+  if (text) noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
 }
 
 async function copyBookingLink() {
@@ -69,14 +76,25 @@ function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
   row.querySelector('[name="weekday"]').value = weekday;
   row.querySelector('[name="start"]').value = start;
   row.querySelector('[name="end"]').value = end;
-  row.querySelector("button").addEventListener("click", () => row.remove());
+  const gear = row.querySelector(".gear");
+  const bin = row.querySelector(".bin");
+  const cancel = row.querySelector(".cancel-edit");
+  const openActions = opened => {
+    gear.hidden = opened;
+    bin.hidden = !opened;
+    cancel.hidden = !opened;
+    gear.setAttribute("aria-expanded", String(opened));
+  };
+  gear.addEventListener("click", () => openActions(true));
+  cancel.addEventListener("click", () => openActions(false));
+  bin.addEventListener("click", () => row.remove());
   hours.append(row);
 }
 
 function showAccepting(value) {
   accepting = value;
-  document.querySelector("#accepting").textContent = value ? "เปิดรับนัด" : "ปิดรับนัด";
-  toggle.textContent = value ? "ปิดรับนัดชั่วคราว" : "เปิดรับนัด";
+  toggle.classList.toggle("closed", !value);
+  toggleLabel.textContent = value ? "สถานะ : เปิดรับนัด" : "สถานะ : ปิดรับนัด";
 }
 
 function clearBlockEditor() {
@@ -90,6 +108,9 @@ function showLogin() {
   login.elements.password.value = "";
   login.hidden = false;
   manage.hidden = true;
+  main.classList.add("login-mode");
+  sessionPanel.hidden = true;
+  logout.hidden = true;
   calendar.replaceChildren();
   showGoogleStatus();
   hours.replaceChildren();
@@ -248,12 +269,20 @@ async function loadOwner() {
   await loadCalendar();
   login.hidden = true;
   manage.hidden = false;
+  main.classList.remove("login-mode");
+  sessionPanel.hidden = false;
+  logout.hidden = false;
 }
 
 login.addEventListener("submit", (event) => {
   event.preventDefault();
   run(async () => {
-    const body = Object.fromEntries(new FormData(login));
+    const form = new FormData(login);
+    const body = {
+      username: form.get("username"),
+      password: form.get("password"),
+      remember: form.get("remember") === "on",
+    };
     try {
       await owner("/auth/login", { method: "POST", body });
     } finally {
@@ -263,7 +292,7 @@ login.addEventListener("submit", (event) => {
   });
 });
 
-document.querySelector("#logout").addEventListener("click", () => run(async () => {
+logout.addEventListener("click", () => run(async () => {
   await owner("/auth/logout", { method: "POST" });
   showLogin();
   login.inert = false;
@@ -271,10 +300,16 @@ document.querySelector("#logout").addEventListener("click", () => run(async () =
 }, "ออกจากระบบแล้ว"));
 document.querySelector("#add-hour").addEventListener("click", () => addPeriod());
 stopEdit.addEventListener("click", clearBlockEditor);
-toggle.addEventListener("click", () => run(async () => {
-  const updated = await owner("/settings", { method: "PATCH", body: { accepting: !accepting } });
-  showAccepting(updated.accepting);
-}, "บันทึกสถานะแล้ว"));
+toggle.addEventListener("click", () => {
+  toggle.classList.remove("spinning");
+  void toggle.offsetWidth;
+  toggle.classList.add("spinning");
+  run(async () => {
+    const updated = await owner("/settings", { method: "PATCH", body: { accepting: !accepting } });
+    showAccepting(updated.accepting);
+  }, "บันทึกสถานะแล้ว");
+});
+toggle.addEventListener("animationend", () => toggle.classList.remove("spinning"));
 
 document.querySelector("#hours-form").addEventListener("submit", (event) => {
   event.preventDefault();

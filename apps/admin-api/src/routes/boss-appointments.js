@@ -73,7 +73,8 @@ function createBossAppointmentsRouter({ config, db, google }) {
     }
     const session = await auth.login(req.body);
     if (!session) return res.status(401).json({ error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" });
-    return res.cookie(SESSION_COOKIE, session, { ...cookieOptions, maxAge: SESSION_AGE_MS }).sendStatus(204);
+    const cookie = req.body?.remember === false ? cookieOptions : { ...cookieOptions, maxAge: SESSION_AGE_MS };
+    return res.cookie(SESSION_COOKIE, session, cookie).sendStatus(204);
   }));
   owner.post("/auth/logout", requireOwnerOrigin, run(async (req, res) => {
     await auth.logout(req.cookies[SESSION_COOKIE]);
