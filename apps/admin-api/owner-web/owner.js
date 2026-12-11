@@ -2,6 +2,7 @@
 
 const login = document.querySelector("#login");
 const manage = document.querySelector("#manage");
+const sessionPanel = document.querySelector("#session-panel");
 const notice = document.querySelector("#notice");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
@@ -11,6 +12,7 @@ const blockForm = document.querySelector("#block-form");
 const blockTitle = document.querySelector("#block-title");
 const stopEdit = document.querySelector("#stop-edit");
 const toggle = document.querySelector("#toggle");
+const toggleLabel = document.querySelector("#toggle-label");
 const shareStatus = document.querySelector("#share-status");
 const bookingUrl = document.querySelector("#booking-link").href;
 
@@ -75,8 +77,8 @@ function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
 
 function showAccepting(value) {
   accepting = value;
-  document.querySelector("#accepting").textContent = value ? "เปิดรับนัด" : "ปิดรับนัด";
-  toggle.textContent = value ? "ปิดรับนัดชั่วคราว" : "เปิดรับนัด";
+  toggle.classList.toggle("closed", !value);
+  toggleLabel.textContent = value ? "สถานะ : เปิดรับนัด" : "สถานะ : ปิดรับนัด";
 }
 
 function clearBlockEditor() {
@@ -90,6 +92,7 @@ function showLogin() {
   login.elements.password.value = "";
   login.hidden = false;
   manage.hidden = true;
+  sessionPanel.hidden = true;
   calendar.replaceChildren();
   showGoogleStatus();
   hours.replaceChildren();
@@ -248,6 +251,7 @@ async function loadOwner() {
   await loadCalendar();
   login.hidden = true;
   manage.hidden = false;
+  sessionPanel.hidden = false;
 }
 
 login.addEventListener("submit", (event) => {
@@ -271,10 +275,16 @@ document.querySelector("#logout").addEventListener("click", () => run(async () =
 }, "ออกจากระบบแล้ว"));
 document.querySelector("#add-hour").addEventListener("click", () => addPeriod());
 stopEdit.addEventListener("click", clearBlockEditor);
-toggle.addEventListener("click", () => run(async () => {
-  const updated = await owner("/settings", { method: "PATCH", body: { accepting: !accepting } });
-  showAccepting(updated.accepting);
-}, "บันทึกสถานะแล้ว"));
+toggle.addEventListener("click", () => {
+  toggle.classList.remove("spinning");
+  void toggle.offsetWidth;
+  toggle.classList.add("spinning");
+  run(async () => {
+    const updated = await owner("/settings", { method: "PATCH", body: { accepting: !accepting } });
+    showAccepting(updated.accepting);
+  }, "บันทึกสถานะแล้ว");
+});
+toggle.addEventListener("animationend", () => toggle.classList.remove("spinning"));
 
 document.querySelector("#hours-form").addEventListener("submit", (event) => {
   event.preventDefault();

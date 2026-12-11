@@ -15,6 +15,26 @@
       <h1>จัดการนัดพบหัวหน้า</h1>
     </header>
     <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
+    <section class="panel summary" aria-label="ลิงก์สำหรับผู้แทน">
+      <div class="summary-block">
+        <h2>ลิงก์สำหรับผู้แทน</h2>
+        <div class="row">
+          <button id="share" type="button">แชร์ลิงก์จองนัด</button>
+          <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
+          <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
+        </div>
+        <p id="share-status" class="muted" role="status"></p>
+      </div>
+      <div id="session-panel" class="summary-block summary-status" hidden>
+        <div class="row">
+          <button id="toggle" class="status-toggle" type="button">
+            <svg class="status-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+            <span id="toggle-label" aria-live="polite">สถานะ : เปิดรับนัด</span>
+          </button>
+          <button id="logout" class="quiet" type="button">ออกจากระบบ</button>
+        </div>
+      </div>
+    </section>
     <form id="login" class="panel" hidden>
       <h2>เข้าสู่หน้าจัดการนัด</h2>
       <div class="form-row">
@@ -24,24 +44,6 @@
       </div>
     </form>
     <div id="manage" hidden>
-      <section class="panel summary" aria-label="ลิงก์และการรับนัด">
-        <div class="summary-block">
-          <h2>ลิงก์สำหรับผู้แทน</h2>
-          <div class="row">
-            <button id="share" type="button">แชร์ลิงก์จองนัด</button>
-            <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
-            <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
-          </div>
-          <p id="share-status" class="muted" role="status"></p>
-        </div>
-        <div class="summary-block summary-status">
-          <h2 id="accepting"></h2>
-          <div class="row">
-            <button id="toggle" type="button"></button>
-            <button id="logout" class="quiet" type="button">ออกจากระบบ</button>
-          </div>
-        </div>
-      </section>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>
         <p class="muted">เพิ่มหลายช่วงในวันเดียวกันได้เพื่อเว้นพัก เวลาสิ้นสุดใช้ 24:00 ได้</p>
