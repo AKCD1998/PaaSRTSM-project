@@ -44,17 +44,26 @@ async function handleApi(req, res, pathname) {
   const session = sessions.get(cookie);
   if (!session) return json(res, 401, { error: "Unauthorized" });
   if (route === "GET /calendar") {
+    const query = new URL(req.url, "http://127.0.0.1").searchParams;
+    const inRange = item => item.start.slice(0, 10) >= query.get("from") &&
+      item.start.slice(0, 10) < query.get("until");
     return json(res, 200, {
       bookings: [{
         id: "fixture-booking", name: "Fixture Visitor", company: "Fixture Company", phone: "0800000000",
         start: "2026-12-07T09:00", end: "2026-12-07T09:30", source: "web",
         purposes: ["invoice_submission", "product_presentation"],
-      }],
+      }, {
+        id: "fixture-tomorrow", name: "Tomorrow Visitor", company: "Fixture Company", phone: "0800000001",
+        start: "2026-12-08T13:00", end: "2026-12-08T13:30", source: "web", purposes: ["invoice_submission"],
+      }, {
+        id: "fixture-later", name: "Later Visitor", company: "Fixture Company", phone: "0800000002",
+        start: "2026-12-15T14:00", end: "2026-12-15T14:30", source: "web", purposes: ["product_presentation"],
+      }].filter(inRange),
       blocks: [],
       google_events: [{
         title: "Fixture Google all-day event", start: "2026-12-07", end: "2026-12-08",
         all_day: true, source: "google",
-      }],
+      }].filter(item => item.start < query.get("until") && item.end > query.get("from")),
       google_sync: { read_status: "partial", pending: 1 },
     });
   }

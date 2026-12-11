@@ -12,6 +12,8 @@ const overlayText = overlay.querySelector(".overlay-text");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
 const calendar = document.querySelector("#calendar");
+const calendarPeriod = document.querySelector("#calendar-period");
+const calendarPresets = document.querySelectorAll("[data-calendar-preset]");
 const googleSyncStatus = document.querySelector("#google-sync-status");
 const blockForm = document.querySelector("#block-form");
 const blockTitle = document.querySelector("#block-title");
@@ -27,6 +29,8 @@ const purposeLabels = new Map([
 
 let accepting = false;
 let blockId = "";
+let bookingWindow;
+let activeRange;
 let busy = false;
 let noticeTimer = 0;
 let overlayTimer = 0;
@@ -142,6 +146,7 @@ function showLogin() {
   sessionPanel.hidden = true;
   logout.hidden = true;
   calendar.replaceChildren();
+  calendarPeriod.textContent = "";
   showGoogleStatus();
   hours.replaceChildren();
   clearBlockEditor();
@@ -180,10 +185,21 @@ function addDateDays(date, days) {
 }
 
 const thaiDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "long", timeZone: "Asia/Bangkok" });
+const thaiDay = new Intl.DateTimeFormat("th-TH", { dateStyle: "full", timeZone: "Asia/Bangkok" });
+
+function bangkokDate(value) {
+  return new Date(`${value.slice(0, 10)}T12:00:00+07:00`);
+}
 
 function atLocalTime(value) {
-  const date = new Date(`${value.slice(0, 10)}T12:00:00+07:00`);
-  return `${thaiDate.format(date)} ${value.slice(11, 16)} น.`;
+  return `${thaiDate.format(bangkokDate(value))} ${value.slice(11, 16)} น.`;
+}
+
+function eventTime(start, end) {
+  if (start.slice(0, 10) === end.slice(0, 10)) {
+    return `${start.slice(11, 16)}–${end.slice(11, 16)} น.`;
+  }
+  return `${atLocalTime(start)} ถึง ${atLocalTime(end)}`;
 }
 
 function calendarButton(label, action, style = "secondary") {
@@ -198,10 +214,10 @@ function calendarButton(label, action, style = "secondary") {
 function calendarEvent(item, blocked) {
   const card = document.createElement("article");
   card.className = "event";
-  const title = document.createElement("h3");
+  const title = document.createElement("h4");
   const time = document.createElement("small");
   title.textContent = blocked ? "บล็อกเวลา" : `${item.name} · ${item.company}`;
-  time.textContent = `${atLocalTime(item.start)} ถึง ${atLocalTime(item.end)}`;
+  time.textContent = eventTime(item.start, item.end);
   if (blocked) {
     card.append(title, time);
     const actions = document.createElement("div");
@@ -290,16 +306,16 @@ function addEventSource(card, label) {
 function googleCalendarEvent(item) {
   const card = document.createElement("article");
   card.className = "event google";
-  const title = document.createElement("h3");
+  const title = document.createElement("h4");
   const time = document.createElement("small");
   title.textContent = item.title;
   if (item.all_day) {
-    const start = thaiDate.format(new Date(`${item.start}T12:00:00+07:00`));
+    const start = thaiDate.format(bangkokDate(item.start));
     const last = addDateDays(item.end, -1);
-    const end = thaiDate.format(new Date(`${last}T12:00:00+07:00`));
-    time.textContent = item.start === last ? `${start} · ทั้งวัน` : `${start} ถึง ${end} · ทั้งวัน`;
+    const end = thaiDate.format(bangkokDate(last));
+    time.textContent = item.start === last ? "ทั้งวัน" : `${start} ถึง ${end} · ทั้งวัน`;
   } else {
-    time.textContent = `${atLocalTime(item.start)} ถึง ${atLocalTime(item.end)}`;
+    time.textContent = eventTime(item.start, item.end);
   }
   card.append(title, time);
   addEventSource(card, "Google Calendar");
@@ -323,8 +339,47 @@ function showGoogleStatus(sync) {
   googleSyncStatus.hidden = !parts.length;
 }
 
-async function loadCalendar() {
-  const query = new URLSearchParams(new FormData(calendarForm));
+function renderCalendar(events, from) {
+  const days = document.createDocumentFragment();
+  let currentDay;
+  let section;
+  for (const { item, blocked } of events) {
+    const startDay = item.start.slice(0, 10);
+    const date = startDay < from ? from : startDay;
+    if (date !== currentDay) {
+      currentDay = date;
+      section = document.createElement("section");
+      section.className = "agenda-day";
+      const heading = document.createElement("h3");
+      heading.id = `agenda-${date}`;
+      const day = document.createElement("time");
+      day.dateTime = date;
+      day.textContent = thaiDay.format(bangkokDate(date));
+      heading.append(day);
+      section.setAttribute("aria-labelledby", heading.id);
+      section.append(heading);
+      days.append(section);
+    }
+    section.append(item.source === "google" ? googleCalendarEvent(item) : calendarEvent(item, blocked));
+  }
+  if (!events.length) {
+    const empty = document.createElement("p");
+    empty.className = "agenda-empty muted";
+    empty.textContent = "ไม่มีนัดหรือช่วงบล็อกในช่วงวันที่เลือก";
+    days.append(empty);
+  }
+  calendar.replaceChildren(days);
+}
+
+function presetRange(preset) {
+  const { from, through } = bookingWindow;
+  const ends = { today: from, week: addDateDays(from, 6), window: through };
+  return { from, through: ends[preset], preset };
+}
+
+async function loadCalendar(range = activeRange) {
+  const { from, through, preset } = range;
+  const query = new URLSearchParams({ from, until: addDateDays(through, 1) });
   const { bookings, blocks, google_events: googleEvents = [], google_sync: googleSync } = await owner(`/calendar?${query}`);
   showGoogleStatus(googleSync);
   const events = [
@@ -332,9 +387,15 @@ async function loadCalendar() {
     ...blocks.map(item => ({ item, blocked: true })),
     ...googleEvents.map(item => ({ item, blocked: false })),
   ].sort((a, b) => a.item.start.localeCompare(b.item.start));
-  calendar.replaceChildren(...events.map(({ item, blocked }) =>
-    item.source === "google" ? googleCalendarEvent(item) : calendarEvent(item, blocked)));
-  if (!events.length) calendar.textContent = "ไม่มีนัดหรือช่วงบล็อกในวันที่เลือก";
+  renderCalendar(events, from);
+  activeRange = range;
+  calendarPeriod.textContent = from === through ? thaiDate.format(bangkokDate(from)) :
+    `${thaiDate.format(bangkokDate(from))} ถึง ${thaiDate.format(bangkokDate(through))}`;
+  calendarForm.elements.from.value = from;
+  calendarForm.elements.through.value = through;
+  for (const button of calendarPresets) {
+    button.setAttribute("aria-pressed", String(button.dataset.calendarPreset === preset));
+  }
 }
 
 async function loadOwner() {
@@ -342,9 +403,8 @@ async function loadOwner() {
   showAccepting(settings.accepting);
   hours.replaceChildren();
   settings.weekly_hours.forEach(addPeriod);
-  calendarForm.elements.from.value = settings.first_date;
-  calendarForm.elements.until.value = addDateDays(settings.last_date, 1);
-  await loadCalendar();
+  bookingWindow = { from: settings.first_date, through: settings.last_date };
+  await loadCalendar(presetRange("window"));
   main.prepend(notice);
   login.hidden = true;
   manage.hidden = false;
@@ -414,8 +474,16 @@ blockForm.addEventListener("submit", (event) => {
 
 calendarForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  run(loadCalendar);
+  const { from, through } = Object.fromEntries(new FormData(calendarForm));
+  if (from > through) {
+    showNotice("วันที่สิ้นสุดต้องเป็นวันเดียวกับหรือหลังวันเริ่มต้น", true);
+    return;
+  }
+  run(() => loadCalendar({ from, through }));
 });
+for (const button of calendarPresets) {
+  button.addEventListener("click", () => run(() => loadCalendar(presetRange(button.dataset.calendarPreset))));
+}
 
 run(async () => {
   try {
