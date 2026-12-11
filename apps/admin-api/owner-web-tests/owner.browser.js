@@ -78,6 +78,8 @@ test("web and Google events are labeled, and Google events remain read-only", as
   await submitLogin(page, credentials.password);
   const web = page.getByRole("article").filter({ hasText: "Fixture Visitor" });
   await expect(web.locator(".event-source")).toHaveText("เว็บ");
+  await expect(web.locator(".event-meta .event-phone")).toContainText("โทร");
+  await expect(web.locator(".call-link")).toHaveAttribute("href", /^tel:\d+$/);
   await expect(web.getByRole("button", { name: "ยกเลิกนัด" })).toBeVisible();
   const google = page.getByRole("article").filter({ hasText: "Fixture Google all-day event" });
   await expect(google.locator(".event-source")).toHaveText("Google Calendar");
@@ -85,4 +87,23 @@ test("web and Google events are labeled, and Google events remain read-only", as
   await expect(google.getByRole("button")).toHaveCount(0);
   await expect(page.locator("#google-sync-status")).toContainText("บางปฏิทิน");
   await expect(page.locator("#google-sync-status")).toContainText("รอส่งไป Google 1 รายการ");
+});
+
+test("weekly hour rows keep the delete action behind the gear until it is opened", async ({ page }) => {
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+  const row = page.locator(".period-row").first();
+  const gear = row.getByRole("button", { name: "ตัวเลือกช่วงเวลา" });
+  const bin = row.getByRole("button", { name: "ลบช่วงนี้" });
+  const cancel = row.getByRole("button", { name: "ยกเลิกการตั้งค่า" });
+  await expect(gear).toBeVisible();
+  await expect(bin).toBeHidden();
+  await expect(cancel).toBeHidden();
+  await gear.click();
+  await expect(gear).toBeHidden();
+  await expect(bin).toBeVisible();
+  await expect(cancel).toBeVisible();
+  await cancel.click();
+  await expect(gear).toBeVisible();
+  await expect(bin).toBeHidden();
 });
