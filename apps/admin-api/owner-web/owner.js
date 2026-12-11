@@ -20,6 +20,10 @@ const toggle = document.querySelector("#toggle");
 const toggleLabel = document.querySelector("#toggle-label");
 const shareStatus = document.querySelector("#share-status");
 const bookingUrl = document.querySelector("#booking-link").href;
+const purposeLabels = new Map([
+  ["invoice_submission", "วางบิล"],
+  ["product_presentation", "เสนอสินค้า"],
+]);
 
 let accepting = false;
 let blockId = "";
@@ -228,6 +232,15 @@ function calendarEvent(item, blocked) {
   const main = document.createElement("div");
   main.className = "event-main";
   main.append(title, time);
+  const purposes = (item.purposes ?? []).map(purpose => purposeLabels.get(purpose)).filter(Boolean);
+  if (purposes.length) {
+    const purpose = document.createElement("p");
+    purpose.className = "event-purpose";
+    const label = document.createElement("strong");
+    label.textContent = "มาพบเพื่อ ";
+    purpose.append(label, purposes.join(", "));
+    main.append(purpose);
+  }
   const meta = document.createElement("div");
   meta.className = "event-meta";
   if (item.source === "web") meta.append(eventSource("เว็บ"));
