@@ -28,7 +28,6 @@ button, input, select { font: inherit; }
 
 main { width: min(100% - 2rem, 62rem); margin: 2.5rem auto; }
 header { display: grid; gap: .55rem; margin-bottom: 1.4rem; }
-.eyebrow { justify-self: start; padding: .18rem .6rem; border-radius: .4rem; color: #111527; background: var(--brand-yellow); font-weight: 750; font-size: .83rem; }
 .muted { color: var(--muted); }
 .stack { display: grid; gap: .8rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -53,7 +52,7 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 
 .summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .summary-block { display: grid; flex: 1 1 16rem; gap: .8rem; }
-.summary-status { flex: 0 1 auto; justify-items: end; text-align: right; }
+.summary-status { flex: 0 1 auto; align-content: start; justify-items: end; text-align: right; }
 .summary-status .row { justify-content: flex-end; }
 #share-status:empty { display: none; }
 button.quiet { min-height: auto; padding: .15rem 0; border: 0; background: none; color: var(--muted); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
