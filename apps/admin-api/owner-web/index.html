@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=10">
-  <script defer src="./owner.js?v=11"></script>
+  <link rel="stylesheet" href="./owner.css?v=11">
+  <script defer src="./owner.js?v=12"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -85,8 +85,14 @@
           </form>
         </details>
         <p id="calendar-period" class="muted" aria-live="polite"></p>
+        <label class="calendar-search">ค้นหารายการนัด
+          <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
+        </label>
+        <p id="calendar-results" class="muted" role="status" hidden></p>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
-        <div id="calendar" class="agenda-days"></div>
+        <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
+          <div id="calendar" class="agenda-days"></div>
+        </div>
       </section>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>
