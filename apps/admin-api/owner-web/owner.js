@@ -492,7 +492,7 @@ function updateGoogleFrame(id, date) {
     showPrint: "0", showTabs: "0", showCalendars: "0", showTz: "0",
   });
   if (googleCalendarFrame.src !== url.href) googleCalendarFrame.src = url.href;
-  googleCalendarNote.textContent = "หากปฏิทินไม่แสดง ให้เปิดใน Google Calendar ด้วยบัญชีที่ได้รับสิทธิ์";
+  googleCalendarNote.textContent = "วาระ Google เริ่มจากวันที่เลือก หากไม่แสดง ให้เปิดใน Google Calendar ด้วยบัญชีที่ได้รับสิทธิ์";
 }
 
 async function loadCalendarDay(date) {
