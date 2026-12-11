@@ -163,11 +163,10 @@ function calendarEvent(item, blocked) {
   const time = document.createElement("small");
   title.textContent = blocked ? "บล็อกเวลา" : `${item.name} · ${item.company}`;
   time.textContent = `${atLocalTime(item.start)} ถึง ${atLocalTime(item.end)}`;
-  card.append(title, time);
-  if (item.source === "web") addEventSource(card, "เว็บ");
-  const actions = document.createElement("div");
-  actions.className = "row";
   if (blocked) {
+    card.append(title, time);
+    const actions = document.createElement("div");
+    actions.className = "row";
     actions.append(
       calendarButton("แก้ไขช่วงบล็อก", () => {
         blockId = item.id;
@@ -186,20 +185,44 @@ function calendarEvent(item, blocked) {
         }, "ยกเลิกบล็อกแล้ว");
       }, "danger"),
     );
-  } else {
-    const phone = document.createElement("p");
-    phone.textContent = `โทร ${item.phone}`;
-    card.append(phone);
-    actions.append(calendarButton("ยกเลิกนัด", () => {
+    card.append(actions);
+    return card;
+  }
+
+  card.classList.add("booking");
+  const main = document.createElement("div");
+  main.className = "event-main";
+  main.append(title, time);
+  if (item.source === "web") addEventSource(main, "เว็บ");
+  const phone = document.createElement("p");
+  phone.className = "event-phone";
+  phone.textContent = `โทร ${item.phone}`;
+  main.append(phone);
+
+  const side = document.createElement("div");
+  side.className = "event-side";
+  side.append(
+    calendarButton("ยกเลิกนัด", () => {
       if (!window.confirm("ยกเลิกนัดนี้หรือไม่?")) return;
       run(async () => {
         await owner(`/bookings/${item.id}/cancel`, { method: "POST" });
         await loadCalendar();
       }, "ยกเลิกนัดแล้ว");
-    }, "danger"));
-  }
-  card.append(actions);
+    }, "danger"),
+    callLink(item.phone),
+  );
+
+  card.append(main, side);
   return card;
+}
+
+function callLink(phone) {
+  const link = document.createElement("a");
+  link.className = "call-link";
+  link.href = `tel:${String(phone).replace(/[^\d+]/g, "")}`;
+  link.setAttribute("aria-label", `โทร ${phone}`);
+  link.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1.1-.2 1.2.4 2.5.6 3.8.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.6.6 3.8.1.4 0 .8-.2 1.1l-2.2 2.2Z"/></svg><span>โทร</span>';
+  return link;
 }
 
 function addEventSource(card, label) {
