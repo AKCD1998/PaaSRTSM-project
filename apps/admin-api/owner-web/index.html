@@ -5,43 +5,57 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=3">
+  <link rel="stylesheet" href="./owner.css?v=4">
   <script defer src="./owner.js"></script>
 </head>
 <body>
   <main>
-    <header>
-      <h1>พบกับคุณทรงพล</h1>
-      <button id="logout" class="ghost" type="button" hidden>ออกจากระบบ</button>
-    </header>
     <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
-    <section class="panel summary" aria-label="ลิงก์สำหรับผู้แทน">
-      <div class="summary-block">
-        <h2>ลิงก์สำหรับผู้แทน</h2>
-        <div class="row">
-          <button id="share" type="button">แชร์ลิงก์จองนัด</button>
-          <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
-          <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
+    <div class="landing">
+      <header>
+        <h1>
+          <svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true" focusable="false">
+            <path d="M8.5 24 19 8" fill="none" stroke="#0000fe" stroke-width="7" stroke-linecap="round"/>
+            <path d="M24.5 24h.2" fill="none" stroke="#fcff59" stroke-width="7" stroke-linecap="round"/>
+          </svg>
+          <span>พบกับคุณทรงพล</span>
+        </h1>
+        <button id="logout" class="ghost" type="button" hidden>ออกจากระบบ</button>
+      </header>
+      <form id="login" class="panel login-card" hidden>
+        <h2>เข้าสู่ระบบ</h2>
+        <label>ชื่อผู้ใช้
+          <input name="username" placeholder="กรอกชื่อผู้ใช้" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
+        </label>
+        <label>รหัสผ่าน
+          <input name="password" type="password" placeholder="กรอกรหัสผ่าน" autocomplete="current-password" required>
+        </label>
+        <label class="check">
+          <input name="remember" type="checkbox" checked>
+          ให้ฉันอยู่ในระบบต่อไป
+        </label>
+        <button type="submit" class="login-submit">เข้าสู่ระบบ</button>
+      </form>
+      <section class="panel summary" aria-label="ลิงก์สำหรับผู้แทน">
+        <div class="summary-block">
+          <h2>ลิงก์สำหรับผู้แทน</h2>
+          <div class="row">
+            <button id="share" type="button">แชร์ลิงก์จองนัด</button>
+            <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
+            <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
+          </div>
+          <p id="share-status" class="muted" role="status"></p>
         </div>
-        <p id="share-status" class="muted" role="status"></p>
-      </div>
-      <div id="session-panel" class="summary-block summary-status" hidden>
-        <div class="row">
-          <button id="toggle" class="status-toggle" type="button">
-            <svg class="status-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
-            <span id="toggle-label" aria-live="polite">สถานะ : เปิดรับนัด</span>
-          </button>
+        <div id="session-panel" class="summary-block summary-status" hidden>
+          <div class="row">
+            <button id="toggle" class="status-toggle" type="button">
+              <svg class="status-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+              <span id="toggle-label" aria-live="polite">สถานะ : เปิดรับนัด</span>
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
-    <form id="login" class="panel" hidden>
-      <h2>เข้าสู่หน้าจัดการนัด</h2>
-      <div class="form-row">
-        <label>ชื่อผู้ใช้ <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
-        <label>รหัสผ่าน <input name="password" type="password" autocomplete="current-password" required></label>
-        <button type="submit">เข้าสู่ระบบ</button>
-      </div>
-    </form>
+      </section>
+    </div>
     <div id="manage" hidden>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>

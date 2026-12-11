@@ -2,6 +2,7 @@
 
 const login = document.querySelector("#login");
 const manage = document.querySelector("#manage");
+const main = document.querySelector("main");
 const sessionPanel = document.querySelector("#session-panel");
 const logout = document.querySelector("#logout");
 const notice = document.querySelector("#notice");
@@ -96,6 +97,7 @@ function showLogin() {
   login.elements.password.value = "";
   login.hidden = false;
   manage.hidden = true;
+  main.classList.add("login-mode");
   sessionPanel.hidden = true;
   logout.hidden = true;
   calendar.replaceChildren();
@@ -256,6 +258,7 @@ async function loadOwner() {
   await loadCalendar();
   login.hidden = true;
   manage.hidden = false;
+  main.classList.remove("login-mode");
   sessionPanel.hidden = false;
   logout.hidden = false;
 }
@@ -263,7 +266,12 @@ async function loadOwner() {
 login.addEventListener("submit", (event) => {
   event.preventDefault();
   run(async () => {
-    const body = Object.fromEntries(new FormData(login));
+    const form = new FormData(login);
+    const body = {
+      username: form.get("username"),
+      password: form.get("password"),
+      remember: form.get("remember") === "on",
+    };
     try {
       await owner("/auth/login", { method: "POST", body });
     } finally {
