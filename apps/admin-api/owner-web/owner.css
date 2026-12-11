@@ -251,4 +251,5 @@ main.login-mode {
 
 @media (max-width: 36rem) {
   main { margin-top: 1.25rem; }
+  #block-form .form-row { grid-template-columns: minmax(0, 1fr); }
 }

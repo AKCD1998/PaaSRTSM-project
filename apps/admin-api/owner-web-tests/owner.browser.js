@@ -312,6 +312,11 @@ test("settings stay separate from the agenda and editing a block opens them", as
   await expect(agenda).toBeHidden();
   await expect(settings.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" })).toBeVisible();
   await expect(settings.getByRole("heading", { name: "บล็อกวันหรือเวลา" })).toBeVisible();
+  if (testInfo.project.use.isMobile) {
+    const start = await settings.locator('#block-form [name="start"]').boundingBox();
+    const end = await settings.locator('#block-form [name="end"]').boundingBox();
+    expect(end.y).toBeGreaterThan(start.y + start.height);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 
   await page.reload();
