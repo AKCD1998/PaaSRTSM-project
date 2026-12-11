@@ -5,12 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=7">
+  <link rel="stylesheet" href="./owner.css?v=8">
   <script defer src="./owner.js"></script>
 </head>
 <body>
   <main>
     <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
+    <div id="action-overlay" class="overlay" role="status" aria-live="polite" hidden>
+      <div class="overlay-card">
+        <span class="overlay-spinner" aria-hidden="true"></span>
+        <svg class="overlay-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="10.5"></circle>
+          <path d="m7.2 12.4 3.2 3.2 6.4-6.6"></path>
+        </svg>
+        <p class="overlay-text"></p>
+      </div>
+    </div>
     <div class="landing">
       <header>
         <h1>

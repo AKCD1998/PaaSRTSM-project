@@ -59,6 +59,18 @@ test("logout clears access and the share button only shares the representative p
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
 });
 
+test("saving shows the action overlay and settles on a check mark", async ({ page }) => {
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+  const overlay = page.locator("#action-overlay");
+  await expect(overlay).toBeHidden();
+  await page.locator("#toggle").click();
+  await expect(overlay).toBeVisible();
+  await expect(overlay).toHaveClass(/done/);
+  await expect(overlay.locator(".overlay-text")).toHaveText("บันทึกสถานะแล้ว");
+  await expect(overlay).toBeHidden({ timeout: 6000 });
+});
+
 test("the copy button provides a link only when clipboard access is unavailable", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
