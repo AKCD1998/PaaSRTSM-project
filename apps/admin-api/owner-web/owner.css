@@ -27,7 +27,7 @@ button, input, select { font: inherit; }
 ::selection { color: #111527; background: var(--brand-yellow); }
 
 main { width: min(100% - 2rem, 62rem); margin: 2.5rem auto; }
-header { display: grid; gap: .55rem; margin-bottom: 1.4rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; margin-bottom: 1.4rem; }
 .muted { color: var(--muted); }
 .stack { display: grid; gap: .8rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -42,7 +42,9 @@ button { cursor: pointer; justify-self: start; color: white; background: var(--p
 button.secondary { color: var(--primary); background: #fff; }
 button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 :focus-visible { outline: 3px solid #111527; outline-offset: 3px; }
-.notice { margin-bottom: .8rem; padding: .75rem 1rem; background: var(--brand-yellow); border-radius: .5rem; color: #111527; }
+button.ghost { justify-self: end; min-height: 0; padding: .45rem 1rem; color: var(--primary); background: #fff; border-color: var(--border); font-size: .9rem; font-weight: 650; box-shadow: 0 1px 2px rgba(17, 21, 39, .06); }
+button.ghost:hover { background: var(--tint); border-color: var(--primary); }
+.notice { position: fixed; z-index: 100; top: 1rem; left: 50%; transform: translateX(-50%); width: min(100% - 2rem, 62rem); margin: 0; padding: .85rem 1.1rem; border-radius: .6rem; background: var(--brand-yellow); color: #111527; opacity: .5; box-shadow: 0 10px 30px rgba(17, 21, 39, .18); }
 .notice.error { color: #7a172e; background: #ffeeef; }
 .event { display: grid; gap: .45rem; padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; }
 .event small { color: var(--muted); }
@@ -55,8 +57,6 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 .summary-status { flex: 0 1 auto; align-content: start; justify-items: end; text-align: right; }
 .summary-status .row { justify-content: flex-end; }
 #share-status:empty { display: none; }
-button.quiet { min-height: auto; padding: .15rem 0; border: 0; background: none; color: var(--muted); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
-button.quiet:hover { color: var(--primary); }
 .status-toggle { display: inline-flex; align-items: center; gap: .5rem; background: #0f7a3a; border-color: #0f7a3a; }
 .status-toggle.closed { background: #c2263c; border-color: #c2263c; }
 .status-icon { width: 1.15em; height: 1.15em; flex: none; }

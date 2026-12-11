@@ -3,6 +3,7 @@
 const login = document.querySelector("#login");
 const manage = document.querySelector("#manage");
 const sessionPanel = document.querySelector("#session-panel");
+const logout = document.querySelector("#logout");
 const notice = document.querySelector("#notice");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
@@ -19,6 +20,7 @@ const bookingUrl = document.querySelector("#booking-link").href;
 let accepting = false;
 let blockId = "";
 let busy = false;
+let noticeTimer = 0;
 
 async function owner(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
@@ -36,9 +38,11 @@ async function owner(path, { method = "GET", body } = {}) {
 }
 
 function showNotice(text = "", error = false) {
+  clearTimeout(noticeTimer);
   notice.textContent = text;
   notice.hidden = !text;
   notice.classList.toggle("error", error);
+  if (text) noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
 }
 
 async function copyBookingLink() {
@@ -93,6 +97,7 @@ function showLogin() {
   login.hidden = false;
   manage.hidden = true;
   sessionPanel.hidden = true;
+  logout.hidden = true;
   calendar.replaceChildren();
   showGoogleStatus();
   hours.replaceChildren();
@@ -252,6 +257,7 @@ async function loadOwner() {
   login.hidden = true;
   manage.hidden = false;
   sessionPanel.hidden = false;
+  logout.hidden = false;
 }
 
 login.addEventListener("submit", (event) => {
@@ -267,7 +273,7 @@ login.addEventListener("submit", (event) => {
   });
 });
 
-document.querySelector("#logout").addEventListener("click", () => run(async () => {
+logout.addEventListener("click", () => run(async () => {
   await owner("/auth/logout", { method: "POST" });
   showLogin();
   login.inert = false;

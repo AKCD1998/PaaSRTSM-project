@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=2">
+  <link rel="stylesheet" href="./owner.css?v=3">
   <script defer src="./owner.js"></script>
 </head>
 <body>
   <main>
     <header>
-      <h1>จัดการนัดพบหัวหน้า</h1>
+      <h1>พบกับคุณทรงพล</h1>
+      <button id="logout" class="ghost" type="button" hidden>ออกจากระบบ</button>
     </header>
     <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
     <section class="panel summary" aria-label="ลิงก์สำหรับผู้แทน">
@@ -25,7 +26,6 @@
         <p id="share-status" class="muted" role="status"></p>
       </div>
       <div id="session-panel" class="summary-block summary-status" hidden>
-        <button id="logout" class="quiet" type="button">ออกจากระบบ</button>
         <div class="row">
           <button id="toggle" class="status-toggle" type="button">
             <svg class="status-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
@@ -45,7 +45,6 @@
     <div id="manage" hidden>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>
-        <p class="muted">เพิ่มหลายช่วงในวันเดียวกันได้เพื่อเว้นพัก เวลาสิ้นสุดใช้ 24:00 ได้</p>
         <div id="hours" class="stack"></div>
         <div class="row">
           <button id="add-hour" class="secondary" type="button">เพิ่มช่วงเวลา</button>
