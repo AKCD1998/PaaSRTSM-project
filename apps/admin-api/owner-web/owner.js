@@ -193,11 +193,14 @@ function calendarEvent(item, blocked) {
   const main = document.createElement("div");
   main.className = "event-main";
   main.append(title, time);
-  if (item.source === "web") addEventSource(main, "เว็บ");
-  const phone = document.createElement("p");
+  const meta = document.createElement("div");
+  meta.className = "event-meta";
+  if (item.source === "web") meta.append(eventSource("เว็บ"));
+  const phone = document.createElement("span");
   phone.className = "event-phone";
   phone.textContent = `โทร ${item.phone}`;
-  main.append(phone);
+  meta.append(phone);
+  main.append(meta);
 
   const side = document.createElement("div");
   side.className = "event-side";
@@ -225,11 +228,15 @@ function callLink(phone) {
   return link;
 }
 
-function addEventSource(card, label) {
+function eventSource(label) {
   const source = document.createElement("small");
   source.className = "event-source";
   source.textContent = label;
-  card.append(source);
+  return source;
+}
+
+function addEventSource(card, label) {
+  card.append(eventSource(label));
 }
 
 function googleCalendarEvent(item) {

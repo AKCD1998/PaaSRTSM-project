@@ -83,12 +83,13 @@ button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 .event { display: grid; gap: .45rem; padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; }
 .event small { color: var(--muted); }
 .event.google { border-inline-start: 4px solid var(--brand-blue); background: var(--tint); }
-.event-source { font-weight: 700; }
-.event.google .event-source { color: var(--primary); }
+.event .event-source { display: inline-flex; align-items: center; justify-self: start; padding: .1rem .6rem; border: 1px solid rgba(0, 0, 254, .18); border-radius: 999px; background: #fff; color: var(--primary); font-size: .75rem; font-weight: 700; letter-spacing: .01em; }
+.event.google .event-source { background: var(--tint); border-color: rgba(0, 0, 254, .3); }
+.event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin-top: auto; padding-top: .55rem; }
+.event-phone { font-weight: 650; }
 
 .event.booking { grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; column-gap: 1rem; padding: 1.05rem 1.2rem; border-radius: .8rem; }
 .event-main { display: flex; flex-direction: column; gap: .4rem; min-width: 0; }
-.event-phone { margin-top: auto; padding-top: .5rem; font-weight: 650; }
 .event-side { display: grid; gap: .55rem; align-content: start; justify-items: stretch; }
 .event-side > button { min-width: 8.5rem; background: #fff; }
 .call-link { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.75rem; padding: .4rem .9rem; border: 2px solid #1f8a44; border-radius: .55rem; background: #fff; color: #111527; font-weight: 650; text-decoration: none; }
@@ -115,15 +116,23 @@ button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 
 .period-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
 .period-row > label { flex: 1 1 8.5rem; }
-.period-actions { display: flex; align-items: center; gap: .45rem; }
+.period-actions { display: flex; align-items: center; gap: .4rem; margin-inline-start: auto; }
 .period-actions button { min-height: 2.75rem; }
-button.gear { width: 2.75rem; padding: 0; display: inline-grid; place-items: center; border: 0; background: none; color: #111527; }
-button.gear svg { width: 1.7rem; height: 1.7rem; }
-button.gear:hover { color: var(--primary); }
-button.bin { width: 2.75rem; padding: 0; display: inline-grid; place-items: center; background: #c2263c; border-color: #c2263c; color: #fff; }
-button.bin svg { width: 1.35rem; height: 1.35rem; }
+button.gear, button.bin {
+  flex: none; width: 2.75rem; min-height: 2.75rem; padding: 0;
+  display: inline-grid; place-items: center; border-radius: .45rem;
+}
+button.gear { border: 1px solid var(--border); background: #fff; color: var(--muted); }
+button.gear svg { width: 1.2rem; height: 1.2rem; }
+button.gear:hover { color: var(--primary); border-color: var(--primary); }
+button.bin { background: #c2263c; border-color: #c2263c; color: #fff; }
+button.bin svg { width: 1.15rem; height: 1.15rem; }
 button.bin:hover { background: #a71e32; border-color: #a71e32; }
-button.cancel-edit { background: #fff; border-color: var(--border); color: var(--muted); font-size: .9rem; }
+button.cancel-edit {
+  min-height: 2.75rem; padding: .45rem .9rem; white-space: nowrap;
+  background: #fff; border: 1px solid var(--border); color: var(--muted);
+  font-size: .9rem; font-weight: 650;
+}
 button.cancel-edit:hover { border-color: var(--primary); color: var(--primary); }
 
 @media (max-width: 45rem) {
@@ -137,8 +146,9 @@ button.cancel-edit:hover { border-color: var(--primary); color: var(--primary); 
   main.login-mode #login { justify-self: stretch; width: 100%; }
   .event.booking { grid-template-columns: 1fr; }
   .event-side { grid-auto-flow: column; grid-auto-columns: 1fr; }
-  .event-phone { margin-top: .3rem; }
   .period-row > label { flex: 1 1 100%; }
+  .period-row { gap: .55rem; }
+  .period-actions { width: 100%; justify-content: flex-end; }
   .summary-block { flex-basis: 100%; }
   .summary-status { justify-items: start; text-align: left; }
   .summary-status .row { justify-content: flex-start; }
