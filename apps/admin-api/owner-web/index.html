@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=9">
-  <script defer src="./owner.js?v=10"></script>
+  <link rel="stylesheet" href="./owner.css?v=10">
+  <script defer src="./owner.js?v=11"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -67,6 +67,27 @@
       </section>
     </div>
     <div id="manage" hidden>
+      <section class="panel" aria-labelledby="calendar-title">
+        <div class="section-head">
+          <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
+          <div class="row agenda-presets" role="group" aria-label="ช่วงวันที่">
+            <button type="button" class="secondary" data-calendar-preset="today" aria-pressed="false">วันนี้</button>
+            <button type="button" class="secondary" data-calendar-preset="week" aria-pressed="false">7 วันข้างหน้า</button>
+            <button type="button" class="secondary" data-calendar-preset="window" aria-pressed="false">ช่วงรับนัด</button>
+          </div>
+        </div>
+        <details class="calendar-range">
+          <summary>กำหนดช่วงวันที่</summary>
+          <form id="calendar-form" class="calendar-filter">
+            <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
+            <label>ถึงวันที่ <input type="date" name="through" required></label>
+            <button type="submit">โหลดรายการ</button>
+          </form>
+        </details>
+        <p id="calendar-period" class="muted" aria-live="polite"></p>
+        <p id="google-sync-status" class="muted" role="status" hidden></p>
+        <div id="calendar" class="agenda-days"></div>
+      </section>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>
         <div id="hours" class="stack"></div>
@@ -86,18 +107,6 @@
           <button id="stop-edit" type="button" class="secondary" hidden>เลิกแก้ไข</button>
         </div>
       </form>
-      <section class="panel" aria-labelledby="calendar-title">
-        <div class="section-head">
-          <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
-          <form id="calendar-form" class="calendar-filter">
-            <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
-            <label>ถึงก่อนวันที่ <input type="date" name="until" required></label>
-            <button type="submit">โหลดรายการ</button>
-          </form>
-        </div>
-        <p id="google-sync-status" class="muted" role="status" hidden></p>
-        <div id="calendar" class="stack"></div>
-      </section>
     </div>
     <noscript>โปรดเปิด JavaScript เพื่อใช้ระบบนัดหมาย</noscript>
   </main>

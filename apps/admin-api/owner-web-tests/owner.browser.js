@@ -127,6 +127,42 @@ test("web and Google events are labeled, and Google events remain read-only", as
   await expect(page.locator("#google-sync-status")).toContainText("รอส่งไป Google 1 รายการ");
 });
 
+test("the agenda shows upcoming days above settings and filters inclusive dates", async ({ page }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+
+  const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
+  const dateHeadings = agenda.locator(".agenda-day h3 time");
+  const all = agenda.getByRole("button", { name: "ช่วงรับนัด" });
+  const today = agenda.getByRole("button", { name: "วันนี้" });
+  const week = agenda.getByRole("button", { name: "7 วันข้างหน้า" });
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(dateHeadings).toHaveCount(3);
+  await expect(dateHeadings.nth(0)).toHaveAttribute("datetime", "2026-12-07");
+  await expect(dateHeadings.nth(2)).toHaveAttribute("datetime", "2026-12-15");
+  const hours = await page.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" }).boundingBox();
+  expect((await agenda.boundingBox()).y).toBeLessThan(hours.y);
+
+  await today.click();
+  await expect(today).toHaveAttribute("aria-pressed", "true");
+  await expect(dateHeadings).toHaveCount(1);
+  await expect(agenda.locator(".agenda-day article")).toHaveCount(2);
+  await week.click();
+  await expect(dateHeadings).toHaveCount(2);
+  await expect(agenda.getByText("Later Visitor", { exact: false })).toHaveCount(0);
+
+  await agenda.getByText("กำหนดช่วงวันที่", { exact: true }).click();
+  await agenda.getByLabel("ตั้งแต่วันที่", { exact: true }).fill("2026-12-15");
+  await agenda.getByLabel("ถึงวันที่", { exact: true }).fill("2026-12-15");
+  await agenda.getByRole("button", { name: "โหลดรายการ" }).click();
+  await expect(week).toHaveAttribute("aria-pressed", "false");
+  await expect(dateHeadings).toHaveCount(1);
+  await expect(agenda.getByText("Later Visitor", { exact: false })).toBeVisible();
+  await expect(agenda.getByText("14:00–14:30 น.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+});
+
 test("weekly hour rows keep the delete action behind the gear until it is opened", async ({ page }) => {
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);
