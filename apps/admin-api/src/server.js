@@ -83,6 +83,7 @@ const { createTransferDeltaEvidenceRouter } = require("./routes/transfer-delta-e
 const { createBossAppointmentsRouter } = require("./routes/boss-appointments");
 const { createBossAppointmentsDbPool } = require("./services/bossAppointmentsDb");
 const { createBossAppointmentsGoogle } = require("./services/bossAppointmentsGoogle");
+const { createBossAppointmentsLine } = require("./services/bossAppointmentsLine");
 
 function appendVaryHeader(res, value) {
   const existing = String(res.getHeader("Vary") || "")
@@ -230,7 +231,12 @@ function createApp(overrides = {}) {
   const bossAppointmentsGoogle = createBossAppointmentsGoogle({
     db: bossAppointmentsDb, config: config.bossAppointmentsGoogle, fetchImpl: overrides.bossAppointmentsGoogleFetch,
   });
-  const bossAppointments = createBossAppointmentsRouter({ config, db: bossAppointmentsDb, google: bossAppointmentsGoogle });
+  const bossAppointmentsLine = createBossAppointmentsLine({
+    db: bossAppointmentsDb, config: config.bossAppointmentsLine, fetchImpl: overrides.bossAppointmentsLineFetch,
+  });
+  const bossAppointments = createBossAppointmentsRouter({
+    config, db: bossAppointmentsDb, google: bossAppointmentsGoogle, line: bossAppointmentsLine,
+  });
   if (bossAppointments) {
     app.use("/api/boss-appointments", bossAppointments);
     app.use("/boss-appointments/owner", express.static(path.join(__dirname, "../owner-web"), {
@@ -631,12 +637,17 @@ function createApp(overrides = {}) {
     });
   });
 
-  return { app, db, config, bossAppointmentsDb, bossAppointmentsGoogle: bossAppointments ? bossAppointmentsGoogle : null };
+  return {
+    app, db, config, bossAppointmentsDb,
+    bossAppointmentsGoogle: bossAppointments ? bossAppointmentsGoogle : null,
+    bossAppointmentsLine: bossAppointments ? bossAppointmentsLine : null,
+  };
 }
 
 async function startServer() {
-  const { app, config, db, bossAppointmentsDb, bossAppointmentsGoogle } = createApp();
+  const { app, config, db, bossAppointmentsDb, bossAppointmentsGoogle, bossAppointmentsLine } = createApp();
   const stopBossAppointmentsGoogle = bossAppointmentsGoogle?.startWorker();
+  const stopBossAppointmentsLine = bossAppointmentsLine?.startWorker();
   const stopSelfieArchive=require('./services/scpdaSelfieArchive').startArchiveWorker({config,db});
   const server = app.listen(config.port, () => {
     // eslint-disable-next-line no-console
@@ -681,7 +692,7 @@ async function startServer() {
 
   const shutdown = async () => {
     stopSelfieArchive();
-    const googleStopped = stopBossAppointmentsGoogle?.();
+    const appointmentsStopped = Promise.all([stopBossAppointmentsGoogle?.(), stopBossAppointmentsLine?.()]);
     if (focusCloseTimer) clearInterval(focusCloseTimer);
     if (scpdaAnnualAuditTimer) clearInterval(scpdaAnnualAuditTimer);
     if (assetCleanupTimer) clearInterval(assetCleanupTimer);
@@ -689,7 +700,7 @@ async function startServer() {
     if (focusLinePackageCleanupTimer) clearInterval(focusLinePackageCleanupTimer);
     if (stockRecommendationCronTask) stockRecommendationCronTask.stop();
     server.close(async () => {
-      await googleStopped;
+      await appointmentsStopped;
       if (bossAppointmentsDb) await bossAppointmentsDb.end();
       if (db && typeof db.end === "function") {
         await db.end();

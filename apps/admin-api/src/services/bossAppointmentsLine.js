@@ -1,0 +1,127 @@
+"use strict";
+
+const LINE_USER = /^U[0-9a-f]{32}$/;
+const outbox = "boss_appointments.line_outbox";
+const purposes = { invoice_submission: "วางบิล (บัญชี)", product_presentation: "เสนอสินค้า (จัดซื้อ)" };
+const ownerPage = "https://paasrtsm-project.onrender.com/boss-appointments/owner/";
+
+function parseBossAppointmentsLineConfig(env) {
+  return {
+    enabled: env.BOSS_APPOINTMENTS_LINE_ENABLED === "true",
+    loginChannelId: String(env.BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID || "").trim(),
+    accessToken: String(env.BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN || "").trim(),
+    adminIds: [...new Set(String(env.BOSS_APPOINTMENTS_LINE_ADMIN_IDS || "")
+      .split(",").map(value => value.trim()).filter(value => LINE_USER.test(value)))],
+  };
+}
+
+function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
+  if (!db || !config?.enabled || !config.accessToken || !/^\d{5,24}$/.test(config.loginChannelId)) return null;
+
+  async function verifyIdToken(token) {
+    const response = await fetchImpl("https://api.line.me/oauth2/v2.1/verify", {
+      method: "POST",
+      body: new URLSearchParams({ id_token: token, client_id: config.loginChannelId }),
+      signal: AbortSignal.timeout(7000),
+      redirect: "error",
+    });
+    if ([400, 401, 403].includes(response.status)) return null;
+    if (!response.ok) throw new Error("LINE Login verification unavailable");
+    const user = await response.json();
+    if (user.iss !== "https://access.line.me" || user.aud !== config.loginChannelId ||
+        typeof user.sub !== "string" || !LINE_USER.test(user.sub)) return null;
+    return user.sub;
+  }
+
+  async function enqueue(client, bookingId, userId, kind, details) {
+    if (kind === "canceled") {
+      await client.query(`
+        UPDATE ${outbox} SET state = 'failed'
+        WHERE booking_id = $1 AND kind = 'confirmed' AND state = 'pending'
+      `, [bookingId]);
+    }
+    const time = `${details.date} เวลา ${details.start}–${details.end} น. (เวลาไทย)`;
+    const reason = details.purposes.map(purpose => purposes[purpose]).join(" และ ");
+    const status = kind === "confirmed" ? "มีนัดใหม่" : "ยกเลิกนัดแล้ว";
+    const representative = kind === "confirmed"
+      ? `คุณได้นัดหมายคุณทรงพล บริษัท เอสซี กรุ๊ป ที่สำนักงานแล้ว\n${time}\n${reason}\n\nหากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE`
+      : `นัดหมายกับคุณทรงพลที่สำนักงานถูกยกเลิกแล้ว\n${time}\n${reason}`;
+    const administrator = `${status}\n${details.name} จาก ${details.company}\n${time}\n${reason}\n\nหากต้องการเลื่อนหรือยกเลิก กรุณาติดต่อผู้แทนก่อนดำเนินการ\n${ownerPage}`;
+    const admins = config.adminIds.filter(id => id !== userId);
+    await client.query(`
+      INSERT INTO ${outbox} (booking_id, kind, recipient, message)
+      SELECT $1, $2, n.recipient, n.message
+      FROM unnest($3::text[], $4::text[]) AS n(recipient, message)
+      ON CONFLICT (booking_id, kind, recipient) DO NOTHING
+    `, [bookingId, kind, [userId, ...admins], [representative, ...admins.map(() => administrator)]]);
+  }
+
+  async function workOnce() {
+    // Claim for two minutes before sending; the stable retry key covers a crash after LINE accepts.
+    const { rows: [job] } = await db.query(`
+      WITH due AS (
+        SELECT id FROM ${outbox}
+        WHERE state = 'pending' AND next_attempt_at <= statement_timestamp()
+        ORDER BY next_attempt_at, created_at, id
+        LIMIT 1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE ${outbox} AS job
+      SET attempts = attempts + 1, next_attempt_at = statement_timestamp() + interval '2 minutes'
+      FROM due WHERE job.id = due.id
+      RETURNING job.*, job.created_at < statement_timestamp() - interval '12 hours' AS expired
+    `);
+    if (!job) return;
+    let state = "failed";
+    if (!job.expired) {
+      try {
+        const response = await fetchImpl("https://api.line.me/v2/bot/message/push", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${config.accessToken}`,
+            "Content-Type": "application/json",
+            "X-Line-Retry-Key": job.id,
+          },
+          body: JSON.stringify({ to: job.recipient, messages: [{ type: "text", text: job.message }] }),
+          signal: AbortSignal.timeout(8000),
+          redirect: "error",
+        });
+        if (response.ok || (response.status === 409 && response.headers.has("x-line-accepted-request-id"))) {
+          state = "accepted";
+        } else if (response.status === 429 || response.status >= 500) {
+          state = "pending";
+        }
+      } catch {
+        state = "pending";
+      }
+    }
+    const retryAfter = Math.min(3600, 15 * 2 ** Math.min(job.attempts - 1, 8));
+    await db.query(`
+      UPDATE ${outbox}
+      SET state = $2, next_attempt_at = statement_timestamp() + $3 * interval '1 second'
+      WHERE id = $1 AND attempts = $4 AND state = 'pending'
+    `, [job.id, state, retryAfter, job.attempts]);
+  }
+
+  return {
+    verifyIdToken,
+    enqueue,
+    workOnce,
+    startWorker({ intervalMs = 5000 } = {}) {
+      let stopped = false;
+      let timer;
+      let pending;
+      function tick() {
+        pending = workOnce().catch(() => console.error("[boss-appointments-line] worker unavailable"))
+          .finally(() => { if (!stopped) timer = setTimeout(tick, intervalMs); });
+      }
+      tick();
+      return async () => {
+        stopped = true;
+        clearTimeout(timer);
+        await pending;
+      };
+    },
+  };
+}
+
+module.exports = { createBossAppointmentsLine, parseBossAppointmentsLineConfig };
