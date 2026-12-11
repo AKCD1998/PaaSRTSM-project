@@ -6,6 +6,8 @@ const main = document.querySelector("main");
 const sessionPanel = document.querySelector("#session-panel");
 const logout = document.querySelector("#logout");
 const notice = document.querySelector("#notice");
+const overlay = document.querySelector("#action-overlay");
+const overlayText = overlay.querySelector(".overlay-text");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
 const calendar = document.querySelector("#calendar");
@@ -22,6 +24,7 @@ let accepting = false;
 let blockId = "";
 let busy = false;
 let noticeTimer = 0;
+let overlayTimer = 0;
 
 async function owner(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
@@ -44,6 +47,27 @@ function showNotice(text = "", error = false) {
   notice.hidden = !text;
   notice.classList.toggle("error", error);
   if (text) noticeTimer = setTimeout(() => { notice.hidden = true; }, 5000);
+}
+
+function showOverlay() {
+  clearTimeout(overlayTimer);
+  overlay.classList.remove("done");
+  overlayText.textContent = "";
+  overlay.hidden = false;
+  void overlay.getBoundingClientRect();
+}
+
+function finishOverlay(text) {
+  overlayText.textContent = text;
+  overlay.classList.add("done");
+  overlayTimer = setTimeout(() => { overlay.hidden = true; }, 1200);
+}
+
+function hideOverlay() {
+  clearTimeout(overlayTimer);
+  overlay.hidden = true;
+  overlay.classList.remove("done");
+  overlayText.textContent = "";
 }
 
 async function copyBookingLink() {
@@ -122,10 +146,19 @@ async function run(action, success = "") {
   busy = true;
   login.inert = manage.inert = true;
   showNotice();
+  showOverlay();
+  const started = Date.now();
   try {
     await action();
-    showNotice(success);
+    if (!success) {
+      hideOverlay();
+    } else {
+      const remaining = 420 - (Date.now() - started);
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      finishOverlay(success);
+    }
   } catch (error) {
+    hideOverlay();
     if (error.status === 401 || manage.hidden) showLogin();
     showNotice(error instanceof TypeError ? "เชื่อมต่อระบบนัดหมายไม่ได้ กรุณาลองใหม่" : error.message, true);
   } finally {

@@ -80,6 +80,27 @@ button.ghost { justify-self: end; min-height: 0; padding: .45rem 1rem; color: #f
 button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 .notice { position: fixed; z-index: 100; top: 1rem; left: 50%; transform: translateX(-50%); width: min(100% - 2rem, 62rem); margin: 0; padding: .85rem 1.1rem; border-radius: .6rem; background: var(--brand-yellow); color: #111527; opacity: .5; box-shadow: 0 10px 30px rgba(17, 21, 39, .18); }
 .notice.error { color: #7a172e; background: #ffeeef; }
+
+.overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 1rem; background: rgba(17, 21, 39, .32); }
+.overlay-card { display: grid; justify-items: center; gap: .8rem; min-width: 8.5rem; padding: 1.5rem 1.75rem; border-radius: 1.1rem; background: #fff; box-shadow: 0 24px 60px rgba(17, 21, 39, .3); }
+.overlay-spinner { width: 2.5rem; height: 2.5rem; border: 3px solid var(--tint); border-top-color: var(--primary); border-radius: 50%; animation: overlay-spin .75s linear infinite; }
+.overlay-check { display: none; width: 2.5rem; height: 2.5rem; }
+.overlay-text { font-weight: 650; text-align: center; }
+.overlay-text:empty { display: none; }
+.overlay.done .overlay-spinner { display: none; }
+.overlay.done .overlay-check { display: block; }
+.overlay-check circle { fill: none; stroke: #0f7a3a; stroke-width: 1.6; stroke-dasharray: 66; stroke-dashoffset: 66; }
+.overlay-check path { fill: none; stroke: #0f7a3a; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 22; stroke-dashoffset: 22; }
+.overlay.done .overlay-check circle { animation: overlay-ring .34s ease-out forwards; }
+.overlay.done .overlay-check path { animation: overlay-tick .3s .16s ease-out forwards; }
+@keyframes overlay-spin { to { transform: rotate(360deg); } }
+@keyframes overlay-ring { to { stroke-dashoffset: 0; } }
+@keyframes overlay-tick { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .overlay-spinner { animation-duration: 1.8s; }
+  .overlay.done .overlay-check circle,
+  .overlay.done .overlay-check path { animation: none; stroke-dashoffset: 0; }
+}
 .event { display: grid; gap: .45rem; padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; }
 .event small { color: var(--muted); }
 .event.google { border-inline-start: 4px solid var(--brand-blue); background: var(--tint); }
