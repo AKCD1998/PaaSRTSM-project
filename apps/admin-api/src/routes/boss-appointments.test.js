@@ -64,6 +64,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const ownerMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/002_owner_sessions.sql"), "utf8");
   const googleMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/003_google_calendar_outbox.sql"), "utf8");
   const sharedSlotsMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/004_allow_shared_appointment_slots.sql"), "utf8");
+  const purposesMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/005_add_booking_purposes.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -79,6 +80,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(sharedSlotsMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(purposesMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -90,6 +93,16 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(migration);
   await db.query(ownerMigration);
   await db.query(sharedSlotsMigration);
+  const { rows: [legacyBooking] } = await db.query(`
+    INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone)
+    VALUES ('2000-01-01 09:00', 'Legacy visitor', 'Fixture Company', '0800000000')
+    RETURNING id
+  `);
+  await db.query(purposesMigration);
+  const { rows: [migratedBooking] } = await db.query(
+    "SELECT purposes FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
+  );
+  assert.deepEqual(migratedBooking.purposes, []);
   await otherDb.query("CREATE TABLE public.appointments_isolation_fixture (id integer)");
   const { rows: [legacyPrivileges] } = await otherDb.query(`
     SELECT has_table_privilege('boss_appointments_app',
@@ -145,9 +158,15 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   assert.deepEqual(available, { times: ["09:00", "09:30", "10:00", "10:30"] });
   await api.get(`${base}/slots`).query({ date: "2026-02-30" }).expect(400);
 
-  const secondVisitor = { ...booking, name: "ผู้แทนคนที่สอง", phone: "0800000042" };
+  for (const purposes of ["invoice_submission", ["other"], ["invoice_submission", "invoice_submission"]]) {
+    await api.post(`${base}/bookings`)
+      .set("X-Forwarded-For", "198.51.100.44, 172.64.0.1")
+      .send({ ...booking, time: "09:00", purposes }).expect(400);
+  }
+  const purposes = ["invoice_submission", "product_presentation"];
+  const secondVisitor = { ...booking, name: "ผู้แทนคนที่สอง", phone: "0800000042", purposes: ["product_presentation"] };
   const concurrent = await Promise.all([
-    reserve("09:00").expect(201),
+    reserve("09:00", { ...booking, purposes }).expect(201),
     reserve("09:00", secondVisitor).expect(201),
   ]);
   for (const reply of concurrent) {
@@ -156,12 +175,15 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   assert.deepEqual((await slots().expect(200)).body, available);
   await db.query(sharedSlotsMigration);
   await db.query(migration);
+  await db.query(purposesMigration);
 
   const firstCalendar = (await calendar().expect(200)).body;
   assert.equal(firstCalendar.bookings.length, 2);
   const savedBooking = firstCalendar.bookings.find(entry => entry.name === booking.name);
   const secondBooking = firstCalendar.bookings.find(entry => entry.name === secondVisitor.name);
   assert.equal(savedBooking.phone, "+66800000123");
+  assert.deepEqual(savedBooking.purposes, purposes);
+  assert.deepEqual(secondBooking.purposes, secondVisitor.purposes);
   assert.notEqual(savedBooking.id, secondBooking.id);
   assert.equal((await calendar().expect(200)).headers["cache-control"], "private, no-store");
 
@@ -305,6 +327,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(combined.google_sync.read_status, "ok");
     assert.equal(combined.bookings.length, 1);
     assert.equal(combined.bookings[0].source, "web");
+    assert.deepEqual(combined.bookings[0].purposes, []);
     assert.deepEqual(combined.google_events, [
       { source: "google", title: "Fixture all day", start: date, end: until, all_day: true },
       { source: "google", title: "Fixture UTC event", start: `${date}T09:00`, end: `${date}T09:30`, all_day: false },

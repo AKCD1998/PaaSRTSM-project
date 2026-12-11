@@ -114,11 +114,13 @@ test("web and Google events are labeled, and Google events remain read-only", as
   await submitLogin(page, credentials.password);
   const web = page.getByRole("article").filter({ hasText: "Fixture Visitor" });
   await expect(web.locator(".event-source")).toHaveText("เว็บ");
+  await expect(web.locator(".event-purpose")).toHaveText("มาพบเพื่อ วางบิล, เสนอสินค้า");
   await expect(web.locator(".event-meta .event-phone")).toContainText("โทร");
   await expect(web.locator(".call-link")).toHaveAttribute("href", /^tel:\d+$/);
   await expect(web.getByRole("button", { name: "ยกเลิกนัด" })).toBeVisible();
   const google = page.getByRole("article").filter({ hasText: "Fixture Google all-day event" });
   await expect(google.locator(".event-source")).toHaveText("Google Calendar");
+  await expect(google.locator(".event-purpose")).toHaveCount(0);
   await expect(google).toContainText("ทั้งวัน");
   await expect(google.getByRole("button")).toHaveCount(0);
   await expect(page.locator("#google-sync-status")).toContainText("บางปฏิทิน");

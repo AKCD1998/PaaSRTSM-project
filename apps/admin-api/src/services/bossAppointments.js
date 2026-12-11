@@ -6,6 +6,7 @@ const CLOSED = "ปิดรับนัดชั่วคราว กรุณ
 const UNAVAILABLE = "เวลานี้ไม่ว่างแล้ว กรุณาเลือกเวลาใหม่";
 const DATE_PATTERN = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const BOOKING_PURPOSES = new Set(["invoice_submission", "product_presentation"]);
 
 class AppointmentError extends Error {
   constructor(status, message) {
@@ -145,7 +146,7 @@ async function withCalendarLock(db, update) {
 const bookingColumns = `
   id, to_char(starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
   to_char(starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end,
-  visitor_name AS name, company, phone
+  visitor_name AS name, company, phone, purposes
 `;
 const blockColumns = `
   id, to_char(starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
@@ -185,7 +186,7 @@ function createBossAppointmentsService(db, google = null) {
     },
 
     async reserve(body) {
-      const { date, time, name, company, phone } = body || {};
+      const { date, time, name, company, phone, purposes = [] } = body || {};
       dateOnly(date);
       const number = typeof phone === "string" && phone.length <= 30 ? phone.replace(/[ ().-]/g, "") : "";
       if (typeof time !== "string" || !TIME_PATTERN.test(time) || !/^\+?[0-9]{8,15}$/.test(number)) {
@@ -193,16 +194,20 @@ function createBossAppointmentsService(db, google = null) {
       }
       const visitor = contactText(name);
       const visitorCompany = contactText(company);
+      if (!Array.isArray(purposes) || purposes.length > BOOKING_PURPOSES.size ||
+          purposes.some(purpose => !BOOKING_PURPOSES.has(purpose)) || new Set(purposes).size !== purposes.length) {
+        throw new AppointmentError(400, "กรุณาเลือกวัตถุประสงค์การนัดให้ถูกต้อง");
+      }
       return withCalendarLock(db, async (client) => {
         const times = await availability(client, date);
         if (!times.includes(time)) throw new AppointmentError(409, UNAVAILABLE);
         const { rows: [confirmation] } = await client.query(`
-          INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone)
-          VALUES ($1::timestamp, $2, $3, $4)
+          INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone, purposes)
+          VALUES ($1::timestamp, $2, $3, $4, $5)
           RETURNING id, to_char(starts_at, 'YYYY-MM-DD') AS date,
                     to_char(starts_at, 'HH24:MI') AS start,
                     to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end
-        `, [`${date}T${time}`, visitor, visitorCompany, number]);
+        `, [`${date}T${time}`, visitor, visitorCompany, number, purposes]);
         const { id, ...receipt } = confirmation;
         if (google) await google.enqueue(client, id);
         return receipt;
