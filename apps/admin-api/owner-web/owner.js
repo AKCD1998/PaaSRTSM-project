@@ -12,6 +12,9 @@ const overlayText = overlay.querySelector(".overlay-text");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
 const calendar = document.querySelector("#calendar");
+const calendarScroll = document.querySelector("#calendar-scroll");
+const calendarSearch = document.querySelector("#calendar-search");
+const calendarResults = document.querySelector("#calendar-results");
 const calendarPeriod = document.querySelector("#calendar-period");
 const calendarPresets = document.querySelectorAll("[data-calendar-preset]");
 const googleSyncStatus = document.querySelector("#google-sync-status");
@@ -31,6 +34,7 @@ let accepting = false;
 let blockId = "";
 let bookingWindow;
 let activeRange;
+let calendarEvents = [];
 let busy = false;
 let noticeTimer = 0;
 let overlayTimer = 0;
@@ -145,6 +149,10 @@ function showLogin() {
   main.classList.add("login-mode");
   sessionPanel.hidden = true;
   logout.hidden = true;
+  calendarEvents = [];
+  calendarSearch.value = "";
+  calendarResults.textContent = "";
+  calendarResults.hidden = true;
   calendar.replaceChildren();
   calendarPeriod.textContent = "";
   showGoogleStatus();
@@ -186,6 +194,7 @@ function addDateDays(date, days) {
 
 const thaiDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "long", timeZone: "Asia/Bangkok" });
 const thaiDay = new Intl.DateTimeFormat("th-TH", { dateStyle: "full", timeZone: "Asia/Bangkok" });
+const thaiShortDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeZone: "Asia/Bangkok" });
 
 function bangkokDate(value) {
   return new Date(`${value.slice(0, 10)}T12:00:00+07:00`);
@@ -339,13 +348,52 @@ function showGoogleStatus(sync) {
   googleSyncStatus.hidden = !parts.length;
 }
 
-function renderCalendar(events, from) {
+function normalizeSearch(value) {
+  return value.normalize("NFKC").toLocaleLowerCase("th-TH")
+    .replace(/[๐-๙]/g, digit => String(digit.charCodeAt(0) - "๐".charCodeAt(0)));
+}
+
+function dateSearchText(value) {
+  const iso = value.slice(0, 10);
+  const [year, month, day] = iso.split("-");
+  const buddhistYear = Number(year) + 543;
+  const date = bangkokDate(iso);
+  return [iso, thaiDate.format(date), thaiShortDate.format(date), thaiDay.format(date),
+    `${day}/${month}/${year}`, `${Number(day)}/${Number(month)}/${year}`,
+    `${day}/${month}/${buddhistYear}`, `${Number(day)}/${Number(month)}/${buddhistYear}`].join(" ");
+}
+
+function searchableEvent({ item, blocked }, from) {
+  const startDay = item.start.slice(0, 10);
+  const date = startDay < from ? from : startDay;
+  const endDay = item.all_day ? addDateDays(item.end, -1) : item.end.slice(0, 10);
+  const days = [...new Set([date, startDay, endDay])].map(dateSearchText);
+  const searchText = normalizeSearch([item.name, item.company, item.title, ...(blocked ? ["บล็อกเวลา"] : []), ...days].join(" "));
+  return { item, blocked, date, searchText };
+}
+
+function sizeCalendarScroll() {
+  const entries = calendar.querySelectorAll(".event");
+  const scrollable = entries.length > 3;
+  calendarScroll.classList.toggle("is-scrollable", scrollable);
+  if (scrollable) {
+    const thirdBottom = entries[2].getBoundingClientRect().bottom;
+    const listTop = calendar.getBoundingClientRect().top;
+    calendarScroll.style.maxBlockSize = `${Math.ceil(thirdBottom - listTop)}px`;
+    calendarScroll.tabIndex = 0;
+  } else {
+    calendarScroll.style.removeProperty("max-block-size");
+    calendarScroll.removeAttribute("tabindex");
+  }
+}
+
+function renderCalendar(resetScroll = false) {
+  const terms = normalizeSearch(calendarSearch.value).trim().split(/\s+/).filter(Boolean);
+  const events = calendarEvents.filter(event => terms.every(term => event.searchText.includes(term)));
   const days = document.createDocumentFragment();
   let currentDay;
   let section;
-  for (const { item, blocked } of events) {
-    const startDay = item.start.slice(0, 10);
-    const date = startDay < from ? from : startDay;
+  for (const { item, blocked, date } of events) {
     if (date !== currentDay) {
       currentDay = date;
       section = document.createElement("section");
@@ -365,10 +413,15 @@ function renderCalendar(events, from) {
   if (!events.length) {
     const empty = document.createElement("p");
     empty.className = "agenda-empty muted";
-    empty.textContent = "ไม่มีนัดหรือช่วงบล็อกในช่วงวันที่เลือก";
+    empty.textContent = terms.length ? "ไม่พบรายการที่ตรงกับคำค้น" : "ไม่มีนัดหรือช่วงบล็อกในช่วงวันที่เลือก";
     days.append(empty);
   }
   calendar.replaceChildren(days);
+  const count = `${terms.length ? "พบ" : "ทั้งหมด"} ${events.length} รายการ`;
+  calendarResults.textContent = events.length > 3 ? `${count} · เลื่อนดูเพิ่มเติม` : count;
+  calendarResults.hidden = !terms.length && events.length <= 3;
+  if (resetScroll) calendarScroll.scrollTop = 0;
+  sizeCalendarScroll();
 }
 
 function presetRange(preset) {
@@ -387,7 +440,8 @@ async function loadCalendar(range = activeRange) {
     ...blocks.map(item => ({ item, blocked: true })),
     ...googleEvents.map(item => ({ item, blocked: false })),
   ].sort((a, b) => a.item.start.localeCompare(b.item.start));
-  renderCalendar(events, from);
+  calendarEvents = events.map(event => searchableEvent(event, from));
+  renderCalendar(range !== activeRange);
   activeRange = range;
   calendarPeriod.textContent = from === through ? thaiDate.format(bangkokDate(from)) :
     `${thaiDate.format(bangkokDate(from))} ถึง ${thaiDate.format(bangkokDate(through))}`;
@@ -484,6 +538,8 @@ calendarForm.addEventListener("submit", (event) => {
 for (const button of calendarPresets) {
   button.addEventListener("click", () => run(() => loadCalendar(presetRange(button.dataset.calendarPreset))));
 }
+calendarSearch.addEventListener("input", () => renderCalendar(true));
+new ResizeObserver(sizeCalendarScroll).observe(calendar);
 
 run(async () => {
   try {

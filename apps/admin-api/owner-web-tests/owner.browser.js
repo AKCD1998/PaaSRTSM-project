@@ -163,6 +163,55 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 });
 
+test("the agenda scrolls after three cards and searches within the loaded dates", async ({ page }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+
+  const results = page.getByRole("region", { name: "รายการนัดและช่วงบล็อก" });
+  const cards = results.getByRole("article");
+  const search = page.getByRole("searchbox", { name: "ค้นหารายการนัด" });
+  await expect(cards).toHaveCount(4);
+  await expect(results).toHaveAttribute("tabindex", "0");
+  await expect.poll(() => results.evaluate(scroll => {
+    const entries = scroll.querySelectorAll("article");
+    const bottom = scroll.getBoundingClientRect().bottom;
+    return entries[2].getBoundingClientRect().bottom <= bottom + 1 &&
+      entries[3].getBoundingClientRect().top >= bottom &&
+      scroll.scrollHeight > scroll.clientHeight;
+  })).toBe(true);
+  expect(await results.evaluate(scroll => {
+    scroll.scrollTop = scroll.scrollHeight;
+    return scroll.scrollTop > 0;
+  })).toBe(true);
+
+  await search.fill("later visitor");
+  await expect(cards).toHaveCount(1);
+  await expect(results).not.toHaveAttribute("tabindex");
+  expect(await results.evaluate(scroll => scroll.scrollTop)).toBe(0);
+
+  await search.fill("FIXTURE COMPANY");
+  await expect(cards).toHaveCount(3);
+  await expect(results).not.toHaveAttribute("tabindex");
+
+  await search.fill("๑๕/๑๒/๒๕๖๙");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Later Visitor");
+
+  await search.fill("2026-12-08");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Tomorrow Visitor");
+
+  await search.fill("tomorrow 8 ธ.ค.");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Tomorrow Visitor");
+  await page.getByRole("button", { name: "วันนี้", exact: true }).click();
+  await expect(results.getByText("ไม่พบรายการที่ตรงกับคำค้น")).toBeVisible();
+  await search.clear();
+  await expect(cards).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+});
+
 test("weekly hour rows keep the delete action behind the gear until it is opened", async ({ page }) => {
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);

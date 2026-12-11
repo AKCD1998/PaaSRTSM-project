@@ -108,7 +108,10 @@ button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 .calendar-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 10rem)) auto; justify-content: start; align-items: end; gap: .65rem; margin-top: .45rem; }
 .calendar-filter input[type="date"] { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; }
 .calendar-filter input[type="date"]::-webkit-date-and-time-value { text-align: start; }
-#calendar-period { font-size: .9rem; }
+.calendar-search { width: min(100%, 28rem); }
+.calendar-search input { font-weight: 400; }
+#calendar-period, #calendar-results { font-size: .9rem; }
+#calendar-scroll.is-scrollable { overflow-y: auto; scrollbar-gutter: stable; }
 .agenda-days, .agenda-day { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
 .agenda-days { gap: 1.15rem; }
 .agenda-day h3 { padding: .4rem .7rem; border-inline-start: 4px solid var(--brand-yellow); border-radius: .3rem; background: var(--tint); font-size: 1rem; }
