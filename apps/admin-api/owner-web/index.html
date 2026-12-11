@@ -14,30 +14,33 @@
       <p class="eyebrow">SC GROUP · นัดหมายสำนักงานใหญ่</p>
       <h1>จัดการนัดพบหัวหน้า</h1>
     </header>
-    <section class="panel" aria-labelledby="share-title">
-      <h2 id="share-title">ลิงก์สำหรับผู้แทน</h2>
-      <div class="row">
-        <button id="share" type="button">แชร์ลิงก์จองนัด</button>
-        <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
-        <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
-      </div>
-      <p id="share-status" class="muted" role="status"></p>
-    </section>
     <p id="notice" class="notice" role="status" aria-live="polite">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
     <form id="login" class="panel" hidden>
       <h2>เข้าสู่หน้าจัดการนัด</h2>
-      <p class="muted">ระบบจะจำการเข้าสู่ระบบบนเบราว์เซอร์นี้เป็นเวลา 7 วัน</p>
-      <label>ชื่อผู้ใช้ <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
-      <label>รหัสผ่าน <input name="password" type="password" autocomplete="current-password" required></label>
-      <button type="submit">เข้าสู่ระบบ</button>
+      <div class="form-row">
+        <label>ชื่อผู้ใช้ <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
+        <label>รหัสผ่าน <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">เข้าสู่ระบบ</button>
+      </div>
     </form>
     <div id="manage" hidden>
-      <section class="panel">
-        <div class="row spread">
-          <h2 id="accepting"></h2>
-          <button id="logout" class="secondary" type="button">ออกจากระบบ</button>
+      <section class="panel summary" aria-label="ลิงก์และการรับนัด">
+        <div class="summary-block">
+          <h2>ลิงก์สำหรับผู้แทน</h2>
+          <div class="row">
+            <button id="share" type="button">แชร์ลิงก์จองนัด</button>
+            <button id="copy" class="secondary" type="button">คัดลอกลิงก์</button>
+            <a id="booking-link" href="https://sc-boss-appointments.onrender.com/">ดูหน้าจอง</a>
+          </div>
+          <p id="share-status" class="muted" role="status"></p>
         </div>
-        <button id="toggle" type="button"></button>
+        <div class="summary-block summary-status">
+          <h2 id="accepting"></h2>
+          <div class="row">
+            <button id="toggle" type="button"></button>
+            <button id="logout" class="quiet" type="button">ออกจากระบบ</button>
+          </div>
+        </div>
       </section>
       <form id="hours-form" class="panel">
         <h2>เวลารับนัดประจำสัปดาห์</h2>
@@ -60,12 +63,14 @@
         </div>
       </form>
       <section class="panel" aria-labelledby="calendar-title">
-        <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
-        <form id="calendar-form" class="form-row">
-          <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
-          <label>ถึงก่อนวันที่ <input type="date" name="until" required></label>
-          <button type="submit">โหลดรายการ</button>
-        </form>
+        <div class="section-head">
+          <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
+          <form id="calendar-form" class="calendar-filter">
+            <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
+            <label>ถึงก่อนวันที่ <input type="date" name="until" required></label>
+            <button type="submit">โหลดรายการ</button>
+          </form>
+        </div>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
         <div id="calendar" class="stack"></div>
       </section>

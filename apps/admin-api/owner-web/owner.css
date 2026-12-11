@@ -51,6 +51,25 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 .event-source { font-weight: 700; }
 .event.google .event-source { color: var(--primary); }
 
+.summary { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; }
+.summary-block { display: grid; gap: .8rem; }
+.summary-status { justify-items: end; text-align: right; }
+.summary-status .row { justify-content: flex-end; }
+#share-status:empty { display: none; }
+button.quiet { min-height: auto; padding: .15rem 0; border: 0; background: none; color: var(--muted); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+button.quiet:hover { color: var(--primary); }
+
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; }
+.calendar-filter { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.calendar-filter label { width: 10rem; }
+
+@media (max-width: 45rem) {
+  .summary { grid-template-columns: 1fr; }
+  .summary-status { justify-items: start; text-align: left; }
+  .summary-status .row { justify-content: flex-start; }
+  .calendar-filter label { width: auto; flex: 1 1 8rem; }
+}
+
 @media (max-width: 36rem) {
   main { margin-top: 1.25rem; }
 }
