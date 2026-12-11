@@ -151,7 +151,7 @@ const blockColumns = `
   to_char(ends_at, 'YYYY-MM-DD"T"HH24:MI') AS end
 `;
 
-function createBossAppointmentsService(db) {
+function createBossAppointmentsService(db, google = null) {
   return {
     async settings(includeHours = false) {
       const { rows: [state] } = await db.query(settingsSql, [BOOKING_DAYS]);
@@ -198,11 +198,13 @@ function createBossAppointmentsService(db) {
         const { rows: [confirmation] } = await client.query(`
           INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone)
           VALUES ($1::timestamp, $2, $3, $4)
-          RETURNING to_char(starts_at, 'YYYY-MM-DD') AS date,
+          RETURNING id, to_char(starts_at, 'YYYY-MM-DD') AS date,
                     to_char(starts_at, 'HH24:MI') AS start,
                     to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end
         `, [`${date}T${time}`, visitor, visitorCompany, number]);
-        return confirmation;
+        const { id, ...receipt } = confirmation;
+        if (google) await google.enqueue(client, id);
+        return receipt;
       });
     },
 
@@ -244,7 +246,8 @@ function createBossAppointmentsService(db) {
           ) block
         ) AS blocks
       `, [from, until]);
-      return result.rows[0];
+      const local = result.rows[0];
+      return google ? google.ownerCalendar(local, from, until) : local;
     },
 
     async cancel(id) {
@@ -252,6 +255,7 @@ function createBossAppointmentsService(db) {
         const result = await client.query(`
           UPDATE boss_appointments.bookings SET canceled_at = coalesce(canceled_at, now()) WHERE id = $1
         `, [id]);
+        if (result.rowCount && google) await google.cancel(client, id);
         return result.rowCount > 0;
       });
     },

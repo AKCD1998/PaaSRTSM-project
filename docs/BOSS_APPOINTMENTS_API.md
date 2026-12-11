@@ -38,6 +38,11 @@ change the calendar.
 | `POST /owner/blocks`, `PUT /owner/blocks/:id` | `{ start, end }` as `YYYY-MM-DDTHH:mm`; blocks can span multiple days. Existing bookings are kept. |
 | `DELETE /owner/blocks/:id` | Marks a block removed. |
 
+The optional [Google Calendar integration](BOSS_APPOINTMENTS_GOOGLE_CALENDAR.md) adds
+`google_events`, `google_sync`, and the `source` label on web bookings only to
+the authenticated calendar response. Google never participates in public
+availability or in committing an appointment.
+
 ## Deployment
 
 Use a logical database named `boss_appointments` on the existing Render Postgres instance, with a dedicated login named `boss_appointments_app`. It shares instance capacity and maintenance with the primary database. Do not use or edit the shared `DATABASE_URL`.

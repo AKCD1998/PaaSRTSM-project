@@ -6,6 +6,7 @@ const notice = document.querySelector("#notice");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
 const calendar = document.querySelector("#calendar");
+const googleSyncStatus = document.querySelector("#google-sync-status");
 const blockForm = document.querySelector("#block-form");
 const blockTitle = document.querySelector("#block-title");
 const stopEdit = document.querySelector("#stop-edit");
@@ -90,6 +91,7 @@ function showLogin() {
   login.hidden = false;
   manage.hidden = true;
   calendar.replaceChildren();
+  showGoogleStatus();
   hours.replaceChildren();
   clearBlockEditor();
 }
@@ -141,6 +143,7 @@ function calendarEvent(item, blocked) {
   title.textContent = blocked ? "บล็อกเวลา" : `${item.name} · ${item.company}`;
   time.textContent = `${atLocalTime(item.start)} ถึง ${atLocalTime(item.end)}`;
   card.append(title, time);
+  if (item.source === "web") addEventSource(card, "เว็บ");
   const actions = document.createElement("div");
   actions.className = "row";
   if (blocked) {
@@ -178,14 +181,60 @@ function calendarEvent(item, blocked) {
   return card;
 }
 
+function addEventSource(card, label) {
+  const source = document.createElement("small");
+  source.className = "event-source";
+  source.textContent = label;
+  card.append(source);
+}
+
+function googleCalendarEvent(item) {
+  const card = document.createElement("article");
+  card.className = "event google";
+  const title = document.createElement("h3");
+  const time = document.createElement("small");
+  title.textContent = item.title;
+  if (item.all_day) {
+    const start = thaiDate.format(new Date(`${item.start}T12:00:00+07:00`));
+    const last = addDateDays(item.end, -1);
+    const end = thaiDate.format(new Date(`${last}T12:00:00+07:00`));
+    time.textContent = item.start === last ? `${start} · ทั้งวัน` : `${start} ถึง ${end} · ทั้งวัน`;
+  } else {
+    time.textContent = `${atLocalTime(item.start)} ถึง ${atLocalTime(item.end)}`;
+  }
+  card.append(title, time);
+  addEventSource(card, "Google Calendar");
+  return card;
+}
+
+function showGoogleStatus(sync) {
+  const messages = {
+    misconfigured: "ยังตั้งค่าการเชื่อม Google Calendar ไม่ครบ",
+    authorization: "อ่าน Google Calendar ไม่ได้ กรุณาตรวจสอบการอนุญาต",
+    unavailable: "โหลด Google Calendar ไม่ได้ในขณะนี้",
+    partial: "โหลด Google Calendar ได้บางปฏิทินเท่านั้น",
+  };
+  const parts = [];
+  if (messages[sync?.read_status]) parts.push(messages[sync.read_status]);
+  if (sync?.pending) parts.push(`รอส่งไป Google ${sync.pending} รายการ`);
+  if (sync?.retrying) parts.push(`รอลองส่งใหม่ ${sync.retrying} รายการ`);
+  if (sync?.blocked) parts.push(`ต้องตรวจสอบรายการที่ซิงก์ไม่ได้ ${sync.blocked} รายการ`);
+  if (sync?.write_status === "unavailable") parts.push("ยังตรวจสถานะการส่งไป Google ไม่ได้");
+  googleSyncStatus.textContent = parts.join(" · ");
+  googleSyncStatus.hidden = !parts.length;
+}
+
 async function loadCalendar() {
   const query = new URLSearchParams(new FormData(calendarForm));
-  const { bookings, blocks } = await owner(`/calendar?${query}`);
+  const { bookings, blocks, google_events: googleEvents = [], google_sync: googleSync } = await owner(`/calendar?${query}`);
+  showGoogleStatus(googleSync);
   const events = [
     ...bookings.map(item => ({ item, blocked: false })),
     ...blocks.map(item => ({ item, blocked: true })),
+    ...googleEvents.map(item => ({ item, blocked: false })),
   ].sort((a, b) => a.item.start.localeCompare(b.item.start));
-  calendar.replaceChildren(...events.map(({ item, blocked }) => calendarEvent(item, blocked)));
+  calendar.replaceChildren(...events.map(({ item, blocked }) =>
+    item.source === "google" ? googleCalendarEvent(item) : calendarEvent(item, blocked)));
   if (!events.length) calendar.textContent = "ไม่มีนัดหรือช่วงบล็อกในวันที่เลือก";
 }
 

@@ -43,7 +43,20 @@ async function handleApi(req, res, pathname) {
   }
   const session = sessions.get(cookie);
   if (!session) return json(res, 401, { error: "Unauthorized" });
-  if (route === "GET /calendar") return json(res, 200, { bookings: [], blocks: [] });
+  if (route === "GET /calendar") {
+    return json(res, 200, {
+      bookings: [{
+        id: "fixture-booking", name: "Fixture Visitor", company: "Fixture Company", phone: "0800000000",
+        start: "2026-12-07T09:00", end: "2026-12-07T09:30", source: "web",
+      }],
+      blocks: [],
+      google_events: [{
+        title: "Fixture Google all-day event", start: "2026-12-07", end: "2026-12-08",
+        all_day: true, source: "google",
+      }],
+      google_sync: { read_status: "partial", pending: 1 },
+    });
+  }
   if (route === "PATCH /settings") session.accepting = (await body(req)).accepting;
   if (route === "GET /settings" || route === "PATCH /settings") {
     return json(res, 200, {

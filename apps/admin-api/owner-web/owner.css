@@ -37,6 +37,8 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 .notice.error { color: #7a172e; background: #ffeeef; }
 .event { display: grid; gap: .45rem; padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; }
 .event small { color: #57586f; }
+.event.google { border-inline-start: 4px solid #23866d; background: #f2fbf6; }
+.event-source { font-weight: 700; }
 
 @media (max-width: 36rem) {
   main { margin-top: 1.25rem; }

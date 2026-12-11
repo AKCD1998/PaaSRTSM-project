@@ -13,11 +13,11 @@ const OWNER_ORIGIN = "https://paasrtsm-project.onrender.com";
 const SESSION_COOKIE = "__Secure-sc_boss_owner";
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/api/boss-appointments/owner" };
 
-function createBossAppointmentsRouter({ config, db }) {
+function createBossAppointmentsRouter({ config, db, google }) {
   const token = config.bossAppointmentsOwnerToken;
   if (!db || !token || !TOKEN.test(token)) return null;
 
-  const service = createBossAppointmentsService(db);
+  const service = createBossAppointmentsService(db, google);
   const auth = createBossAppointmentsOwnerAuth(db);
   const ownerDigest = createHash("sha256").update(token).digest();
   const router = express.Router();
