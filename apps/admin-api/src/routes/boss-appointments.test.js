@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { test } = require("node:test");
@@ -65,6 +65,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const googleMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/003_google_calendar_outbox.sql"), "utf8");
   const sharedSlotsMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/004_allow_shared_appointment_slots.sql"), "utf8");
   const purposesMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/005_add_booking_purposes.sql"), "utf8");
+  const lineMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/006_add_line_bookings.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -422,5 +423,85 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(await worker.workOnce(), true);
     assert.equal(mock.events.has(firstShared.event_id), false);
     assert.equal(mock.events.has(secondShared.event_id), true);
+  });
+
+  await t.test("LINE identifies the booker and queues confirmation and cancellation once per recipient", async () => {
+    await db.query(lineMigration);
+    await db.query(lineMigration);
+    const loginChannel = "2013130047";
+    const booker = "U" + "1".repeat(32);
+    const head = "U" + "2".repeat(32);
+    const lineToken = "fixture-line-id-token-only";
+    const outgoing = [];
+    const acceptedKeys = new Set();
+    const lineApp = createApp({
+      config: loadConfig({
+        BOSS_APPOINTMENTS_OWNER_TOKEN: token,
+        BOSS_APPOINTMENTS_DATABASE_URL: runtimeUrl.href,
+        BOSS_APPOINTMENTS_LINE_ENABLED: "true",
+        BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID: loginChannel,
+        BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN: "fixture-access-token",
+        BOSS_APPOINTMENTS_LINE_ADMIN_IDS: head,
+        TRUST_PROXY: "true",
+      }),
+      db: legacyDb,
+      bossAppointmentsLineFetch: async (url, options) => {
+        if (url.endsWith("/verify")) {
+          assert.equal(options.body.get("client_id"), loginChannel);
+          if (options.body.get("id_token") !== lineToken) return new Response(null, { status: 400 });
+          return Response.json({ iss: "https://access.line.me", sub: booker, aud: loginChannel });
+        }
+        assert.equal(url, "https://api.line.me/v2/bot/message/push");
+        const key = options.headers["X-Line-Retry-Key"];
+        if (acceptedKeys.has(key)) {
+          return new Response(null, { status: 409, headers: { "X-Line-Accepted-Request-Id": "fixture" } });
+        }
+        acceptedKeys.add(key);
+        outgoing.push(JSON.parse(options.body));
+        if (outgoing.length === 1) throw new Error("Mock: response lost after acceptance");
+        return new Response(null, { status: 200 });
+      },
+    });
+    t.after(() => lineApp.bossAppointmentsDb.end());
+    const lineApi = request(lineApp.app);
+    const lineOwner = (method, path) => lineApi[method](`${base}/owner${path}`)
+      .set("Authorization", `Bearer ${token}`).set("X-Forwarded-For", "198.51.100.222, 172.64.0.1");
+    // The earlier owner-login tests replace bootstrap auth with a session. Reuse the
+    // pre-login service settings directly through the fixture, and use the service
+    // from the authorized app for the cancellation below.
+    await db.query("UPDATE boss_appointments.settings SET accepting = true, weekly_hours = $1 WHERE singleton",
+      [JSON.stringify([{ weekday, start: "12:00", end: "13:00" }])]);
+    const payload = {
+      ...booking, time: "12:00", purposes, idToken: lineToken, requestId: randomUUID(), userId: head,
+    };
+    const submit = (data) => lineApi.post(`${base}/line/bookings`)
+      .set("X-Forwarded-For", "198.51.100.241, 172.64.0.1").send(data);
+    await submit({ ...payload, idToken: "fixture-invalid-id-token" }).expect(401);
+    await submit({ ...payload, purposes: [] }).expect(400);
+    const first = await submit(payload).expect(201);
+    const duplicate = await submit(payload).expect(201);
+    assert.deepEqual(first.body, { date, start: "12:00", end: "12:30", line_notification: "queued" });
+    assert.deepEqual(duplicate.body, first.body);
+    const { rows: [association] } = await db.query("SELECT booking_id, user_id FROM boss_appointments.line_bookings");
+    assert.equal(association.user_id, booker);
+    const worker = lineApp.bossAppointmentsLine;
+    await worker.workOnce();
+    await db.query("UPDATE boss_appointments.line_outbox SET next_attempt_at = statement_timestamp() WHERE state = 'pending'");
+    await worker.workOnce();
+    await worker.workOnce();
+    assert.deepEqual(outgoing.map(message => message.to).sort(), [booker, head]);
+    assert.match(outgoing.find(message => message.to === head).messages[0].text, /บริษัททดสอบ[\s\S]*วางบิล[\s\S]*เสนอสินค้า/);
+
+    const login = await lineOwner("post", "/auth/login").set("Origin", "https://paasrtsm-project.onrender.com")
+      .send(credentials).expect(204);
+    const cookie = login.headers["set-cookie"][0].split(";")[0];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await lineOwner("post", `/bookings/${association.booking_id}/cancel`)
+        .set("Origin", "https://paasrtsm-project.onrender.com").set("Cookie", cookie).expect(204);
+    }
+    await worker.workOnce();
+    await worker.workOnce();
+    assert.equal(outgoing.length, 4);
+    assert.ok(outgoing.slice(2).every(message => /ยกเลิก/.test(message.messages[0].text)));
   });
 });

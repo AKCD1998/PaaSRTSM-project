@@ -148,12 +148,17 @@ const bookingColumns = `
   to_char(starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end,
   visitor_name AS name, company, phone, purposes
 `;
+const receiptColumns = `
+  id, to_char(starts_at, 'YYYY-MM-DD') AS date,
+  to_char(starts_at, 'HH24:MI') AS start,
+  to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end
+`;
 const blockColumns = `
   id, to_char(starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
   to_char(ends_at, 'YYYY-MM-DD"T"HH24:MI') AS end
 `;
 
-function createBossAppointmentsService(db, google = null) {
+function createBossAppointmentsService(db, google = null, line = null) {
   return {
     async settings(includeHours = false) {
       const { rows: [state] } = await db.query(settingsSql, [BOOKING_DAYS]);
@@ -185,7 +190,7 @@ function createBossAppointmentsService(db, google = null) {
       return result.rowCount > 0;
     },
 
-    async reserve(body) {
+    async reserve(body, lineBooking = null) {
       const { date, time, name, company, phone, purposes = [] } = body || {};
       dateOnly(date);
       const number = typeof phone === "string" && phone.length <= 30 ? phone.replace(/[ ().-]/g, "") : "";
@@ -195,21 +200,39 @@ function createBossAppointmentsService(db, google = null) {
       const visitor = contactText(name);
       const visitorCompany = contactText(company);
       if (!Array.isArray(purposes) || purposes.length > BOOKING_PURPOSES.size ||
+          (lineBooking && purposes.length === 0) ||
           purposes.some(purpose => !BOOKING_PURPOSES.has(purpose)) || new Set(purposes).size !== purposes.length) {
         throw new AppointmentError(400, "กรุณาเลือกวัตถุประสงค์การนัดให้ถูกต้อง");
       }
       return withCalendarLock(db, async (client) => {
+        if (lineBooking) {
+          const { rows: [prior] } = await client.query(`
+            SELECT ${receiptColumns}, canceled_at
+            FROM boss_appointments.bookings b JOIN boss_appointments.line_bookings l ON b.id = l.booking_id
+            WHERE l.user_id = $1 AND l.request_id = $2
+          `, [lineBooking.userId, lineBooking.requestId]);
+          if (prior?.canceled_at) throw new AppointmentError(409, "นัดเดิมถูกยกเลิกแล้ว กรุณาเลือกเวลาจองใหม่");
+          if (prior) return { date: prior.date, start: prior.start, end: prior.end, line_notification: "queued" };
+        }
         const times = await availability(client, date);
         if (!times.includes(time)) throw new AppointmentError(409, UNAVAILABLE);
         const { rows: [confirmation] } = await client.query(`
           INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone, purposes)
           VALUES ($1::timestamp, $2, $3, $4, $5)
-          RETURNING id, to_char(starts_at, 'YYYY-MM-DD') AS date,
-                    to_char(starts_at, 'HH24:MI') AS start,
-                    to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end
+          RETURNING ${receiptColumns}
         `, [`${date}T${time}`, visitor, visitorCompany, number, purposes]);
         const { id, ...receipt } = confirmation;
         if (google) await google.enqueue(client, id);
+        if (lineBooking) {
+          await client.query(`
+            INSERT INTO boss_appointments.line_bookings (booking_id, user_id, request_id)
+            VALUES ($1, $2, $3)
+          `, [id, lineBooking.userId, lineBooking.requestId]);
+          await line.enqueue(client, id, lineBooking.userId, "confirmed", {
+            ...receipt, name: visitor, company: visitorCompany, purposes,
+          });
+          return { ...receipt, line_notification: "queued" };
+        }
         return receipt;
       });
     },
@@ -262,6 +285,14 @@ function createBossAppointmentsService(db, google = null) {
           UPDATE boss_appointments.bookings SET canceled_at = coalesce(canceled_at, now()) WHERE id = $1
         `, [id]);
         if (result.rowCount && google) await google.cancel(client, id);
+        if (result.rowCount && line) {
+          const { rows: [booking] } = await client.query(`
+            SELECT ${receiptColumns}, l.user_id, b.visitor_name AS name, b.company, b.purposes
+            FROM boss_appointments.bookings b JOIN boss_appointments.line_bookings l ON b.id = l.booking_id
+            WHERE b.id = $1
+          `, [id]);
+          if (booking) await line.enqueue(client, id, booking.user_id, "canceled", booking);
+        }
         return result.rowCount > 0;
       });
     },

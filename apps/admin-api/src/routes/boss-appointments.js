@@ -13,11 +13,11 @@ const OWNER_ORIGIN = "https://paasrtsm-project.onrender.com";
 const SESSION_COOKIE = "__Secure-sc_boss_owner";
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/api/boss-appointments/owner" };
 
-function createBossAppointmentsRouter({ config, db, google }) {
+function createBossAppointmentsRouter({ config, db, google, line }) {
   const token = config.bossAppointmentsOwnerToken;
   if (!db || !token || !TOKEN.test(token)) return null;
 
-  const service = createBossAppointmentsService(db, google);
+  const service = createBossAppointmentsService(db, google, line);
   const auth = createBossAppointmentsOwnerAuth(db);
   const ownerDigest = createHash("sha256").update(token).digest();
   const router = express.Router();
@@ -47,6 +47,18 @@ function createBossAppointmentsRouter({ config, db, google }) {
   router.post("/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
     return res.status(201).json(await service.reserve(req.body));
   }));
+  if (line) {
+    router.post("/line/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
+      const { idToken, requestId } = req.body || {};
+      if (typeof idToken !== "string" || idToken.length < 20 || idToken.length > 6000 ||
+          typeof requestId !== "string" || !UUID.test(requestId)) {
+        throw new AppointmentError(400, "กรุณาเปิดฟอร์มจาก LINE แล้วลองอีกครั้ง");
+      }
+      const userId = await line.verifyIdToken(idToken);
+      if (!userId) throw new AppointmentError(401, "กรุณาเข้าสู่ระบบ LINE อีกครั้ง");
+      return res.status(201).json(await service.reserve(req.body, { userId, requestId }));
+    }));
+  }
 
   const validBootstrapToken = (req) => {
     const header = req.get("Authorization") || "";
