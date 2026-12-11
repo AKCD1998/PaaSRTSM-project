@@ -1,5 +1,6 @@
 "use strict";
 
+const { parseBossAppointmentsGoogleConfig } = require("./services/bossAppointmentsGoogle");
 const { inferEmbeddingDimension } = require("./embeddings/provider");
 const { DEFAULT_USD_TO_THB_RATE } = require("./services/video-providers/videoStudioConstants");
 
@@ -202,6 +203,7 @@ function loadConfig(env = process.env) {
     authJwtSecret: env.AUTH_JWT_SECRET || "",
     bossAppointmentsDatabaseUrl: env.BOSS_APPOINTMENTS_DATABASE_URL || "",
     bossAppointmentsOwnerToken: env.BOSS_APPOINTMENTS_OWNER_TOKEN || "",
+    bossAppointmentsGoogle: parseBossAppointmentsGoogleConfig(env),
     cookieName: env.COOKIE_NAME || "admin_session",
     cookieSecure,
     cookieSameSite,

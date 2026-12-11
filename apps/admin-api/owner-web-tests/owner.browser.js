@@ -70,3 +70,18 @@ test("the copy button provides a link only when clipboard access is unavailable"
   await page.locator("#copy").click();
   await expect(page.locator("#share-status a")).toHaveAttribute("href", bookingUrl);
 });
+
+test("web and Google events are labeled, and Google events remain read-only", async ({ page }) => {
+  await page.goto(ownerPage);
+  await expect(page.locator("#calendar")).toBeHidden();
+  await submitLogin(page, credentials.password);
+  const web = page.getByRole("article").filter({ hasText: "Fixture Visitor" });
+  await expect(web.locator(".event-source")).toHaveText("เว็บ");
+  await expect(web.getByRole("button", { name: "ยกเลิกนัด" })).toBeVisible();
+  const google = page.getByRole("article").filter({ hasText: "Fixture Google all-day event" });
+  await expect(google.locator(".event-source")).toHaveText("Google Calendar");
+  await expect(google).toContainText("ทั้งวัน");
+  await expect(google.getByRole("button")).toHaveCount(0);
+  await expect(page.locator("#google-sync-status")).toContainText("บางปฏิทิน");
+  await expect(page.locator("#google-sync-status")).toContainText("รอส่งไป Google 1 รายการ");
+});

@@ -9,6 +9,7 @@ const { Pool } = require("pg");
 const request = require("supertest");
 const { loadConfig } = require("../config");
 const { createApp } = require("../server");
+const { calendarFixture } = require("./boss-appointments-google.fixture");
 
 const databaseUrl = process.env.BOSS_APPOINTMENTS_TEST_DATABASE_URL;
 const base = "/api/boss-appointments";
@@ -61,6 +62,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   t.after(() => db.end());
   const migration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/001_init.sql"), "utf8");
   const ownerMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/002_owner_sessions.sql"), "utf8");
+  const googleMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/003_google_calendar_outbox.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -71,6 +73,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await assert.rejects(otherClient.query(migration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(ownerMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(googleMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
@@ -218,4 +222,148 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   assert.ok(stored.seconds_left > 604790 && stored.seconds_left <= 604800);
   await db.query("UPDATE boss_appointments.owner_sessions SET expires_at = now() - interval '1 second'");
   await settingsWith(fresh).expect(401);
+
+  await t.test("Google uses the dedicated transactional outbox and never changes public availability", async () => {
+    // The disabled app can run before the new migration exists.
+    assert.equal((await db.query("SELECT to_regclass('boss_appointments.google_outbox') AS table_name")).rows[0].table_name, null);
+    await db.query(googleMigration);
+    const mock = calendarFixture({ date, until });
+    const withGoogle = createApp({
+      config: {
+        ...config,
+        bossAppointmentsGoogle: {
+          enabled: true, clientId: "fixture-client", clientSecret: "fixture-secret", refreshToken: "fixture-refresh",
+          writeCalendarId: mock.writeCalendar, readCalendarIds: [mock.writeCalendar, mock.readCalendar],
+        },
+      },
+      db: legacyDb,
+      bossAppointmentsGoogleFetch: mock.fetch,
+    });
+    t.after(() => withGoogle.bossAppointmentsDb.end());
+    const worker = withGoogle.bossAppointmentsGoogle;
+    const syncedApi = request(withGoogle.app);
+    const session = (await signIn()).headers["set-cookie"][0].split(";")[0];
+    const manage = (method, path) => syncedApi[method](`${base}/owner${path}`)
+      .set("Cookie", session).set("Origin", origin);
+    const view = () => manage("get", "/calendar").query({ from: date, until });
+    const book = (time) => syncedApi.post(`${base}/bookings`).send({ ...booking, time });
+    const cancel = (id) => manage("post", `/bookings/${id}/cancel`).expect(204);
+    const jobs = async () => (await db.query("SELECT * FROM boss_appointments.google_outbox ORDER BY event_id")).rows;
+    const due = () => db.query("UPDATE boss_appointments.google_outbox SET next_attempt_at = now()");
+    const state = async (id) => (await jobs()).find(row => row.booking_id === id);
+    const idAt = async (start) => (await view().expect(200)).body.bookings.find(row => row.start.endsWith(start)).id;
+
+    await manage("patch", "/settings").send({ accepting: true, weekly_hours }).expect(200);
+    assert.deepEqual((await syncedApi.get(`${base}/slots`).query({ date }).expect(200)).body,
+      { times: ["09:00", "09:30", "10:00", "10:30"] });
+    const publicStatus = (await syncedApi.get(base).expect(200)).body;
+    assert.deepEqual(Object.keys(publicStatus).sort(), ["accepting", "first_date", "last_date", "timezone"]);
+    await syncedApi.get(`${base}/owner/calendar`).query({ from: date, until }).expect(401);
+    assert.equal(mock.calls, 0);
+    assert.deepEqual(await jobs(), []);
+
+    const response = await book("09:00").expect(201);
+    assert.deepEqual(response.body, { date, start: "09:00", end: "09:30" });
+    assert.equal(mock.calls, 0, "HTTP booking commits without waiting for Google");
+    const [firstJob] = await jobs();
+    assert.match(firstJob.event_id, /^[0-9a-v]{5,1024}$/);
+    mock.failAfterInsert = true;
+    assert.equal(await worker.workOnce(), true);
+    assert.equal((await state(firstJob.booking_id)).state, "retrying");
+    assert.equal(mock.events.size, 1);
+    await due();
+    assert.equal(await worker.workOnce(), true);
+    assert.equal((await state(firstJob.booking_id)).state, "synced");
+    assert.equal(mock.inserts, 1, "a lost response discovers the existing event");
+    const [written] = mock.events.values();
+    assert.equal(written.summary, "นัดพบหัวหน้า");
+    assert.equal(written.start.dateTime, `${date}T09:00:00+07:00`);
+    assert.equal(written.end.timeZone, "Asia/Bangkok");
+    assert.ok(!JSON.stringify(written).includes(booking.phone));
+    assert.ok(!Object.hasOwn(written, "attendees"));
+
+    const combined = (await view().expect(200)).body;
+    assert.equal(combined.google_sync.read_status, "ok");
+    assert.equal(combined.bookings.length, 1);
+    assert.equal(combined.bookings[0].source, "web");
+    assert.deepEqual(combined.google_events, [
+      { source: "google", title: "Fixture all day", start: date, end: until, all_day: true },
+      { source: "google", title: "Fixture UTC event", start: `${date}T09:00`, end: `${date}T09:30`, all_day: false },
+    ]);
+    assert.equal(mock.tokenRefreshes, 1);
+    assert.ok(mock.paged);
+
+    // Reconcile an existing event canceled with the feature disabled; no old bookings were backfilled.
+    await api.post(`${base}/owner/bookings/${firstJob.booking_id}/cancel`).set("Cookie", session).set("Origin", origin).expect(204);
+    assert.equal((await state(firstJob.booking_id)).desired_present, true);
+    assert.equal(await worker.workOnce(), true);
+    assert.equal(mock.events.size, 0);
+    assert.equal(mock.deletes, 1);
+    await cancel(firstJob.booking_id);
+    assert.equal(await worker.workOnce(), false);
+
+    // Cancel before a job starts, while provider access is unavailable.
+    await book("09:30").expect(201);
+    const earlyId = await idAt("09:30");
+    mock.providerStatus = 503;
+    const outage = (await view().expect(200)).body;
+    assert.equal(outage.google_sync.read_status, "unavailable");
+    assert.equal(outage.bookings.length, 1);
+    await cancel(earlyId);
+    assert.equal(await worker.workOnce(), true);
+    assert.equal(mock.inserts, 1);
+    mock.providerStatus = 403;
+    assert.equal((await view().expect(200)).body.google_sync.read_status, "authorization");
+    mock.providerStatus = 0;
+
+    // Cancel while a create request is in flight. Another worker cannot claim concurrently.
+    await book("10:00").expect(201);
+    const raceId = await idAt("10:00");
+    const insert = mock.holdInsert();
+    const running = worker.workOnce();
+    try {
+      await insert.started;
+      assert.equal(await worker.workOnce(), false);
+      await cancel(raceId);
+    } finally {
+      insert.release();
+      await running;
+    }
+    assert.equal((await state(raceId)).state, "pending");
+    const stop = worker.startWorker({ intervalMs: 10 });
+    await stop();
+    assert.equal((await state(raceId)).state, "synced");
+    assert.equal(mock.events.size, 0);
+    assert.equal(mock.deletes, 2);
+
+    // A temporarily absent event must not close a cancellation after an uncertain create.
+    await book("09:00").expect(201);
+    const lateId = await idAt("09:00");
+    const lateEvent = (await state(lateId)).event_id;
+    mock.failAfterInsert = true;
+    await worker.workOnce();
+    await cancel(lateId);
+    mock.hiddenEvents.add(lateEvent);
+    await worker.workOnce();
+    assert.equal((await state(lateId)).last_error, "awaiting_insert_settlement");
+    mock.hiddenEvents.delete(lateEvent);
+    await due();
+    await worker.workOnce();
+    assert.equal((await state(lateId)).state, "synced");
+    assert.equal(mock.deletes, 3);
+
+    // On a conflicting event ID, never update or delete an event without matching provenance.
+    await book("10:30").expect(201);
+    const collisionId = await idAt("10:30");
+    const collision = await state(collisionId);
+    mock.events.set(collision.event_id, { id: collision.event_id, status: "confirmed", etag: '"foreign"' });
+    assert.equal(await worker.workOnce(), true);
+    assert.equal((await state(collisionId)).state, "blocked");
+    await cancel(collisionId);
+    await worker.workOnce();
+    assert.equal(mock.deletes, 3);
+    assert.ok(mock.events.has(collision.event_id));
+    assert.deepEqual((await syncedApi.get(`${base}/slots`).query({ date }).expect(200)).body,
+      { times: ["09:00", "09:30", "10:00", "10:30"] });
+  });
 });
