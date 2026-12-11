@@ -6,6 +6,11 @@ const manage = document.querySelector("#manage");
 const main = document.querySelector("main");
 const sessionPanel = document.querySelector("#session-panel");
 const logout = document.querySelector("#logout");
+const ownerHeaderActions = document.querySelector("#owner-header-actions");
+const settingsLink = document.querySelector("#settings-link");
+const settingsPage = document.querySelector("#owner-settings-page");
+const agendaPage = document.querySelector("#owner-agenda");
+const ownerSummary = document.querySelector(".landing .summary");
 const notice = document.querySelector("#notice");
 const overlay = document.querySelector("#action-overlay");
 const overlayText = overlay.querySelector(".overlay-text");
@@ -15,7 +20,6 @@ const calendar = document.querySelector("#calendar");
 const calendarScroll = document.querySelector("#calendar-scroll");
 const calendarSearch = document.querySelector("#calendar-search");
 const calendarResults = document.querySelector("#calendar-results");
-const calendarPeriod = document.querySelector("#calendar-period");
 const calendarToday = document.querySelector("#calendar-today");
 const calendarMode = document.querySelector("#calendar-mode");
 const agendaListView = document.querySelector("#agenda-list-view");
@@ -152,6 +156,17 @@ function clearBlockEditor() {
   stopEdit.hidden = true;
 }
 
+function showOwnerPage(scroll = false) {
+  const showSettings = !manage.hidden && window.location.hash === "#settings";
+  const changed = settingsPage.hidden === showSettings;
+  settingsPage.hidden = !showSettings;
+  agendaPage.hidden = showSettings;
+  ownerSummary.hidden = showSettings;
+  if (showSettings) settingsLink.setAttribute("aria-current", "page");
+  else settingsLink.removeAttribute("aria-current");
+  if (scroll && changed) window.scrollTo(0, 0);
+}
+
 function showLogin() {
   login.elements.password.value = "";
   loginTitle.after(notice);
@@ -159,7 +174,8 @@ function showLogin() {
   manage.hidden = true;
   main.classList.add("login-mode");
   sessionPanel.hidden = true;
-  logout.hidden = true;
+  ownerHeaderActions.hidden = true;
+  showOwnerPage();
   calendarEvents = [];
   calendarSearch.value = "";
   calendarResults.textContent = "";
@@ -168,7 +184,6 @@ function showLogin() {
   calendarDayItems.replaceChildren();
   selectedDay = undefined;
   showCalendarView(false);
-  calendarPeriod.textContent = "";
   showGoogleStatus();
   hours.replaceChildren();
   clearBlockEditor();
@@ -252,6 +267,8 @@ function calendarEvent(item, blocked) {
         blockForm.elements.end.value = item.end;
         blockTitle.textContent = "แก้ไขช่วงบล็อก";
         stopEdit.hidden = false;
+        window.location.hash = "settings";
+        showOwnerPage();
         blockForm.elements.start.focus();
       }),
       calendarButton("ยกเลิกบล็อก", () => {
@@ -462,8 +479,6 @@ async function loadCalendar(range = activeRange) {
   calendarEvents = events.map(event => searchableEvent(event, from));
   renderCalendar(range !== activeRange);
   activeRange = range;
-  calendarPeriod.textContent = from === through ? thaiDate.format(bangkokDate(from)) :
-    `${thaiDate.format(bangkokDate(from))} ถึง ${thaiDate.format(bangkokDate(through))}`;
   calendarForm.elements.from.value = from;
   calendarForm.elements.through.value = through;
   calendarToday.setAttribute("aria-pressed", String(preset === "today"));
@@ -534,7 +549,8 @@ async function loadOwner() {
   manage.hidden = false;
   main.classList.remove("login-mode");
   sessionPanel.hidden = false;
-  logout.hidden = false;
+  ownerHeaderActions.hidden = false;
+  showOwnerPage();
 }
 
 login.addEventListener("submit", (event) => {
@@ -628,6 +644,7 @@ calendarDay.addEventListener("change", () => {
 });
 calendarSearch.addEventListener("input", () => renderCalendar(true));
 new ResizeObserver(sizeCalendarScroll).observe(calendar);
+window.addEventListener("hashchange", () => showOwnerPage(true));
 
 run(async () => {
   try {
