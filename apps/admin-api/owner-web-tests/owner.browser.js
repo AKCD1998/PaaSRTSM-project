@@ -15,6 +15,30 @@ async function submitLogin(page, password) {
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
 }
 
+test("the sign-in form and sharing actions fit without overlap", async ({ page }, testInfo) => {
+  const isMobile = testInfo.project.use.isMobile;
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(ownerPage);
+
+  const login = page.getByRole("form", { name: "เข้าสู่ระบบ" });
+  const sharing = page.getByRole("region", { name: "ลิงก์สำหรับผู้แทน" });
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(login).toBeVisible();
+  const [formBox, shareBox, titleBox] = await Promise.all([
+    login.boundingBox(), sharing.boundingBox(), title.boundingBox(),
+  ]);
+
+  if (isMobile) {
+    expect(formBox.y).toBeGreaterThan(titleBox.y + titleBox.height);
+    expect(shareBox.y).toBeGreaterThan(formBox.y + formBox.height);
+  } else {
+    expect(formBox.x).toBeGreaterThan(shareBox.x + shareBox.width);
+    expect(shareBox.y - (titleBox.y + titleBox.height)).toBeLessThan(32);
+  }
+  expect(await page.locator("body").evaluate(body => body.getBoundingClientRect().top)).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+});
+
 test("owner uses a password and stays signed in after refreshing while the session cookie exists", async ({ page, context }) => {
   let loginRequests = 0;
   page.on("request", req => {
@@ -24,7 +48,7 @@ test("owner uses a password and stays signed in after refreshing while the sessi
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
   await expect(page.getByLabel(/โทเคน/)).toHaveCount(0);
   await submitLogin(page, "wrong");
-  await expect(page.locator("#notice")).toContainText("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง");
+  await expect(page.locator("#login #notice")).toHaveText("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง");
   await submitLogin(page, credentials.password);
   await expect(page.locator("#manage")).toBeVisible();
   await page.reload();
