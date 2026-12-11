@@ -63,6 +63,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const migration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/001_init.sql"), "utf8");
   const ownerMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/002_owner_sessions.sql"), "utf8");
   const googleMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/003_google_calendar_outbox.sql"), "utf8");
+  const sharedSlotsMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/004_allow_shared_appointment_slots.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -76,6 +77,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(googleMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(sharedSlotsMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -86,6 +89,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(`CREATE ROLE boss_appointments_app LOGIN PASSWORD '${runtimePassword}'`);
   await db.query(migration);
   await db.query(ownerMigration);
+  await db.query(sharedSlotsMigration);
   await otherDb.query("CREATE TABLE public.appointments_isolation_fixture (id integer)");
   const { rows: [legacyPrivileges] } = await otherDb.query(`
     SELECT has_table_privilege('boss_appointments_app',
@@ -125,7 +129,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const slots = () => api.get(`${base}/slots`).query({ date });
   const calendar = () => owner("get", "/calendar").query({ from: date, until });
   const booking = { date, name: "ผู้แทนทดสอบ", company: "บริษัททดสอบ", phone: "+66 80000-0123" };
-  const reserve = (time) => api.post(`${base}/bookings`).send({ ...booking, time });
+  const reserve = (time, visitor = booking) => api.post(`${base}/bookings`).send({ ...visitor, time });
 
   await api.get(`${base}/owner/calendar`).query({ from: date, until }).expect(401);
   await api.patch(`${base}/owner/settings`).send({ accepting: true }).expect(401);
@@ -141,14 +145,24 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   assert.deepEqual(available, { times: ["09:00", "09:30", "10:00", "10:30"] });
   await api.get(`${base}/slots`).query({ date: "2026-02-30" }).expect(400);
 
-  const concurrent = await Promise.all([reserve("09:00"), reserve("09:00")]);
-  assert.deepEqual(concurrent.map((reply) => reply.status).sort(), [201, 409]);
-  assert.deepEqual(concurrent.find((reply) => reply.status === 201).body, { date, start: "09:00", end: "09:30" });
+  const secondVisitor = { ...booking, name: "ผู้แทนคนที่สอง", phone: "0800000042" };
+  const concurrent = await Promise.all([
+    reserve("09:00").expect(201),
+    reserve("09:00", secondVisitor).expect(201),
+  ]);
+  for (const reply of concurrent) {
+    assert.deepEqual(reply.body, { date, start: "09:00", end: "09:30" });
+  }
+  assert.deepEqual((await slots().expect(200)).body, available);
+  await db.query(sharedSlotsMigration);
+  await db.query(migration);
+
   const firstCalendar = (await calendar().expect(200)).body;
-  assert.equal(firstCalendar.bookings.length, 1);
-  const savedBooking = firstCalendar.bookings[0];
-  assert.equal(savedBooking.name, booking.name);
+  assert.equal(firstCalendar.bookings.length, 2);
+  const savedBooking = firstCalendar.bookings.find(entry => entry.name === booking.name);
+  const secondBooking = firstCalendar.bookings.find(entry => entry.name === secondVisitor.name);
   assert.equal(savedBooking.phone, "+66800000123");
+  assert.notEqual(savedBooking.id, secondBooking.id);
   assert.equal((await calendar().expect(200)).headers["cache-control"], "private, no-store");
 
   await owner("patch", "/settings").send({ weekly_hours: [{ weekday, start: "09:15", end: "11:00" }] }).expect(200);
@@ -161,10 +175,13 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     start: `${date}T00:00`, end: `${until}T00:00`,
   }).expect(200);
   assert.deepEqual((await slots().expect(200)).body.times, []);
-  assert.equal((await calendar().expect(200)).body.bookings.length, 1);
+  await reserve("09:15").expect(409);
+  assert.equal((await calendar().expect(200)).body.bookings.length, 2);
   await owner("delete", `/blocks/${block.id}`).expect(204);
   await owner("post", `/bookings/${savedBooking.id}/cancel`).expect(204);
   await owner("post", `/bookings/${savedBooking.id}/cancel`).expect(204);
+  assert.deepEqual((await calendar().expect(200)).body.bookings.map(entry => entry.id), [secondBooking.id]);
+  await owner("post", `/bookings/${secondBooking.id}/cancel`).expect(204);
   assert.deepEqual((await calendar().expect(200)).body, { bookings: [], blocks: [] });
   assert.deepEqual((await slots().expect(200)).body.times, ["09:15", "09:45", "10:15"]);
   await owner("patch", "/settings").send({ accepting: false }).expect(200);
@@ -367,5 +384,20 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.ok(mock.events.has(collision.event_id));
     assert.deepEqual((await syncedApi.get(`${base}/slots`).query({ date }).expect(200)).body,
       { times: ["09:00", "09:30", "10:00", "10:30"] });
+
+    await Promise.all([
+      book("09:00").expect(201),
+      syncedApi.post(`${base}/bookings`).send({ ...secondVisitor, time: "09:00" }).expect(201),
+    ]);
+    const sharedBookings = (await view().expect(200)).body.bookings;
+    assert.equal(sharedBookings.length, 2);
+    const [firstShared, secondShared] = await Promise.all(sharedBookings.map(entry => state(entry.id)));
+    assert.notEqual(firstShared.event_id, secondShared.event_id);
+    assert.equal(await worker.workOnce(), true);
+    assert.equal(await worker.workOnce(), true);
+    await cancel(firstShared.booking_id);
+    assert.equal(await worker.workOnce(), true);
+    assert.equal(mock.events.has(firstShared.event_id), false);
+    assert.equal(mock.events.has(secondShared.event_id), true);
   });
 });
