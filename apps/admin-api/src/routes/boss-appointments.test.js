@@ -567,6 +567,11 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.deepEqual(duplicate.body, first.body);
     const { rows: [association] } = await db.query("SELECT booking_id, user_id FROM boss_appointments.line_bookings");
     assert.equal(association.user_id, booker);
+    const { rows: [queuedText] } = await db.query(
+      "SELECT message FROM boss_appointments.line_outbox WHERE booking_id = $1 AND recipient = $2",
+      [association.booking_id, booker],
+    );
+    assert.match(queuedText.message, /^คุณได้นัดหมายคุณทรงพล/);
     const worker = lineApp.bossAppointmentsLine;
     await worker.workOnce();
     await db.query("UPDATE boss_appointments.line_outbox SET next_attempt_at = statement_timestamp() WHERE state = 'pending'");

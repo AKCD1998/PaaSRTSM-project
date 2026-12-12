@@ -27,8 +27,10 @@ LINE confirmation and cancellation cards
 link to this page.
 
 For the LINE cards release, deploy the booking website before deploying the
-API so newly sent buttons open the appointments view. Existing queued text
-messages remain readable, and this release uses the existing database schema.
+API so newly sent buttons open the appointments view. The LINE worker builds
+the card when it sends the message. Outbox rows retain a plain-text message
+that an older worker can still deliver during deployment. This release uses
+the existing database schema.
 
 Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. Closing today returns `403` for requests to list slots or book an appointment on the current Bangkok date. Later dates follow the weekly schedule and blocks. The booking endpoints return `409` when the selected start is outside the current availability and `429` when the booking attempt limit is reached. The API does not send email or SMS.
 
