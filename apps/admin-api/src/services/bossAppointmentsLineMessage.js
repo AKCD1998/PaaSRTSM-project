@@ -1,6 +1,7 @@
 "use strict";
 
 const appointmentsUrl = "https://liff.line.me/2013130047-HyBtPDi5/?view=appointments";
+const wordmarkUrl = "https://sc-boss-appointments.onrender.com/assets/scappo-wordmark-v1.png";
 const blue = "#2511CB";
 const ink = "#182035";
 const muted = "#4B5670";
@@ -31,7 +32,10 @@ function appointmentMessage(kind, { date, start, end }, purpose) {
       },
       header: {
         type: "box", layout: "vertical", paddingAll: "20px", spacing: "sm",
-        contents: [lineText("SC APPOINTMENT", "xs", "#FCFF59", "bold"), lineText(status, "xl", white, "bold")],
+        contents: [
+          { type: "image", url: wordmarkUrl, size: "116px", aspectRatio: "5:1", align: "start" },
+          lineText(status, "xl", white, "bold"),
+        ],
       },
       body: {
         type: "box", layout: "vertical", paddingAll: "20px", spacing: "md",
