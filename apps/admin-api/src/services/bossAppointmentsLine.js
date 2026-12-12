@@ -1,9 +1,15 @@
 "use strict";
 
+const { appointmentMessage } = require("./bossAppointmentsLineMessage");
+
 const LINE_USER = /^U[0-9a-f]{32}$/;
 const outbox = "boss_appointments.line_outbox";
 const purposes = { invoice_submission: "วางบิล (บัญชี)", product_presentation: "เสนอสินค้า (จัดซื้อ)" };
 const ownerPage = "https://paasrtsm-project.onrender.com/boss-appointments/owner/";
+
+function purposeText(keys) {
+  return keys.map(key => purposes[key]).filter(Boolean).join(" และ ");
+}
 
 function parseBossAppointmentsLineConfig(env) {
   return {
@@ -58,8 +64,9 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
       `, [bookingId]);
     }
     const time = `${details.date} เวลา ${details.start}–${details.end} น. (เวลาไทย)`;
-    const reason = details.purposes.map(purpose => purposes[purpose]).join(" และ ");
+    const reason = purposeText(details.purposes);
     const status = kind === "confirmed" ? "มีนัดใหม่" : "ยกเลิกนัดแล้ว";
+    // Keep the stored message readable for the previous worker during a rollout.
     const representative = kind === "confirmed"
       ? `คุณได้นัดหมายคุณทรงพล บริษัท เอสซี กรุ๊ป ที่สำนักงานแล้ว\n${time}\n${reason}\n\nหากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE`
       : `นัดหมายกับคุณทรงพลที่สำนักงานถูกยกเลิกแล้ว\n${time}\n${reason}`;
@@ -81,16 +88,28 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
         WHERE state = 'pending' AND next_attempt_at <= statement_timestamp()
         ORDER BY next_attempt_at, created_at, id
         LIMIT 1 FOR UPDATE SKIP LOCKED
+      ), claimed AS (
+        UPDATE ${outbox} AS job
+        SET attempts = attempts + 1, next_attempt_at = statement_timestamp() + interval '2 minutes'
+        FROM due WHERE job.id = due.id
+        RETURNING job.*
       )
-      UPDATE ${outbox} AS job
-      SET attempts = attempts + 1, next_attempt_at = statement_timestamp() + interval '2 minutes'
-      FROM due WHERE job.id = due.id
-      RETURNING job.*, job.created_at < statement_timestamp() - interval '12 hours' AS expired
+      SELECT claimed.*, claimed.created_at < statement_timestamp() - interval '12 hours' AS expired,
+             claimed.recipient = l.user_id AS representative,
+             to_char(b.starts_at, 'YYYY-MM-DD') AS date,
+             to_char(b.starts_at, 'HH24:MI') AS start,
+             to_char(b.starts_at + interval '30 minutes', 'HH24:MI') AS end, b.purposes
+      FROM claimed
+      JOIN boss_appointments.line_bookings l ON l.booking_id = claimed.booking_id
+      JOIN boss_appointments.bookings b ON b.id = claimed.booking_id
     `);
     if (!job) return;
     let state = "failed";
     if (!job.expired) {
       try {
+        const message = job.representative
+          ? appointmentMessage(job.kind, job, purposeText(job.purposes))
+          : { type: "text", text: job.message };
         const response = await fetchImpl("https://api.line.me/v2/bot/message/push", {
           method: "POST",
           headers: {
@@ -98,7 +117,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
             "Content-Type": "application/json",
             "X-Line-Retry-Key": job.id,
           },
-          body: JSON.stringify({ to: job.recipient, messages: [{ type: "text", text: job.message }] }),
+          body: JSON.stringify({ to: job.recipient, messages: [message] }),
           signal: AbortSignal.timeout(8000),
           redirect: "error",
         });

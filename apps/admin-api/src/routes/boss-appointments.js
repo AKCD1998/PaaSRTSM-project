@@ -36,30 +36,44 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
   });
   router.get("/", run(async (_req, res) => res.json(await service.settings())));
   router.get("/slots", run(async (req, res) => res.json(await service.slots(req.query.date))));
-  const bookingRateLimit = run(async (req, res, next) => {
+  const rateLimit = (scope, error) => run(async (req, res, next) => {
     // Reuse the shared service's Render/Cloudflare address resolution.
-    const clientHash = createHmac("sha256", token).update(`booking-ip:${getClientIp(req)}`).digest("hex");
+    const clientHash = createHmac("sha256", token).update(`${scope}:${getClientIp(req)}`).digest("hex");
     if (!await service.recordAttempt(clientHash)) {
-      return res.set("Retry-After", "60").status(429).json({ error: "ส่งแบบฟอร์มบ่อยเกินไป กรุณารอประมาณ 1 นาที" });
+      return res.set("Retry-After", "60").status(429).json({ error });
     }
     return next();
   });
+  const bookingRateLimit = rateLimit("booking-ip", "ส่งแบบฟอร์มบ่อยเกินไป กรุณารอประมาณ 1 นาที");
   router.post("/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
     return res.status(201).json(await service.reserve(req.body));
   }));
   if (line) {
-    router.post("/line/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
-      const { idToken, accessToken, requestId } = req.body || {};
+    async function verifyLineUser(body) {
+      const { idToken, accessToken } = body || {};
       const usesAccessToken = accessToken !== undefined;
       const credential = usesAccessToken ? accessToken : idToken;
       if (typeof credential !== "string" || credential.length < 20 || credential.length > 6000 ||
-          (usesAccessToken && (idToken !== undefined || !LINE_BEARER.test(credential))) ||
-          typeof requestId !== "string" || !UUID.test(requestId)) {
+          (usesAccessToken && (idToken !== undefined || !LINE_BEARER.test(credential)))) {
         throw new AppointmentError(400, "กรุณาเปิดฟอร์มจาก LINE แล้วลองอีกครั้ง");
       }
       const userId = await (usesAccessToken ? line.verifyAccessToken(credential) : line.verifyIdToken(credential));
       if (!userId) throw new AppointmentError(401, "กรุณาเข้าสู่ระบบ LINE อีกครั้ง");
+      return userId;
+    }
+
+    router.post("/line/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
+      const requestId = req.body?.requestId;
+      if (typeof requestId !== "string" || !UUID.test(requestId)) {
+        throw new AppointmentError(400, "กรุณาเปิดฟอร์มจาก LINE แล้วลองอีกครั้ง");
+      }
+      const userId = await verifyLineUser(req.body);
       return res.status(201).json(await service.reserve(req.body, { userId, requestId }));
+    }));
+    const myBookingsLimit = rateLimit("line-appointments-ip", "เปิดรายการนัดบ่อยเกินไป กรุณารอสักครู่");
+    router.post("/line/my-appointments", myBookingsLimit, requireJson, run(async (req, res) => {
+      const userId = await verifyLineUser(req.body);
+      return res.json({ appointments: await service.myLineBookings(userId) });
     }));
   }
 

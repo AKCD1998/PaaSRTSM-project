@@ -19,6 +19,19 @@ token, checks that it belongs to the configured LINE Login channel, and obtains
 the user ID directly from LINE. Confirmation and cancellation are queued for
 each slot.
 
+`POST /line/my-appointments` accepts either LINE credential and lists the
+authenticated account's upcoming appointments and appointments from the last
+30 days, including cancellations. The response contains only dates, times,
+purposes, cancellation status, and whether the appointment time has passed.
+LINE confirmation and cancellation cards
+link to this page.
+
+For the LINE cards release, deploy the booking website before deploying the
+API so newly sent buttons open the appointments view. The LINE worker builds
+the card when it sends the message. Outbox rows retain a plain-text message
+that an older worker can still deliver during deployment. This release uses
+the existing database schema.
+
 Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. Closing today returns `403` for requests to list slots or book an appointment on the current Bangkok date. Later dates follow the weekly schedule and blocks. The booking endpoints return `409` when the selected start is outside the current availability and `429` when the booking attempt limit is reached. The API does not send email or SMS.
 
 The optional `purposes` array accepts `invoice_submission` (วางบิล) and
