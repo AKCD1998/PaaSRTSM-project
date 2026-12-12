@@ -67,6 +67,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const purposesMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/005_add_booking_purposes.sql"), "utf8");
   const lineMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/006_add_line_bookings.sql"), "utf8");
   const todayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/007_scope_accepting_to_today.sql"), "utf8");
+  const batchMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/008_add_booking_batches.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -86,6 +87,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(todayMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(batchMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -104,10 +107,13 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     RETURNING id
   `);
   await db.query(purposesMigration);
+  await db.query(batchMigration);
+  await db.query(batchMigration);
   const { rows: [migratedBooking] } = await db.query(
-    "SELECT purposes FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
+    "SELECT purposes, batch_id FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
   );
   assert.deepEqual(migratedBooking.purposes, []);
+  assert.equal(migratedBooking.batch_id, null);
   await otherDb.query("CREATE TABLE public.appointments_isolation_fixture (id integer)");
   const { rows: [legacyPrivileges] } = await otherDb.query(`
     SELECT has_table_privilege('boss_appointments_app',
@@ -220,6 +226,29 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await owner("post", `/bookings/${secondBooking.id}/cancel`).expect(204);
   assert.deepEqual((await calendar().expect(200)).body, { bookings: [], blocks: [] });
   assert.deepEqual((await slots().expect(200)).body.times, ["09:15", "09:45", "10:15"]);
+  const batch = { ...booking, times: ["10:15", "09:15"], requestId: randomUUID(), purposes };
+  const postBatch = (data) => api.post(`${base}/bookings`)
+    .set("X-Forwarded-For", "198.51.100.117, 172.64.0.1").send(data);
+  await postBatch({ ...batch, times: ["09:15", "10:55"] }).expect(409);
+  await postBatch({ ...batch, times: ["09:15", "09:15"] }).expect(400);
+  assert.deepEqual((await calendar().expect(200)).body.bookings, []);
+  await postBatch({ ...batch, date: todayBooking.date }).expect(403);
+  const [firstBatch, replayedBatch] = await Promise.all([
+    postBatch(batch).expect(201),
+    postBatch({ ...batch, times: [...batch.times].reverse() }).expect(201),
+  ]);
+  assert.deepEqual(firstBatch.body, {
+    date, slots: [{ start: "09:15", end: "09:45" }, { start: "10:15", end: "10:45" }],
+  });
+  assert.deepEqual(replayedBatch.body, firstBatch.body);
+  await postBatch({ ...batch, times: ["09:45"] }).expect(409);
+  const batchBookings = (await calendar().expect(200)).body.bookings;
+  assert.deepEqual(batchBookings.map(entry => entry.start.slice(11)), ["09:15", "10:15"]);
+  for (const entry of batchBookings) {
+    assert.deepEqual(entry.purposes, purposes);
+    await owner("post", `/bookings/${entry.id}/cancel`).expect(204);
+  }
+  await postBatch(batch).expect(409);
   await reserve("09:15", todayBooking).expect(403);
   await owner("patch", "/settings").send({ accepting: true }).expect(200);
   await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200);
@@ -443,6 +472,23 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(await worker.workOnce(), true);
     assert.equal(mock.events.has(firstShared.event_id), false);
     assert.equal(mock.events.has(secondShared.event_id), true);
+
+    const multiRequest = { ...booking, times: ["09:00", "09:30"], requestId: randomUUID() };
+    const bookMultiple = () => syncedApi.post(`${base}/bookings`)
+      .set("X-Forwarded-For", "198.51.100.118, 172.64.0.1").send(multiRequest);
+    await bookMultiple().expect(201);
+    await bookMultiple().expect(201);
+    const { rows: batchJobs } = await db.query(`
+      SELECT o.event_id FROM boss_appointments.bookings b
+      JOIN boss_appointments.google_outbox o ON o.booking_id = b.id
+      WHERE b.batch_id = $1 ORDER BY b.starts_at
+    `, [multiRequest.requestId]);
+    assert.equal(batchJobs.length, 2);
+    await worker.workOnce();
+    await worker.workOnce();
+    assert.deepEqual(batchJobs.map(row => mock.events.get(row.event_id)?.start.dateTime), [
+      `${date}T09:00:00+07:00`, `${date}T09:30:00+07:00`,
+    ]);
   });
 
   await t.test("LINE identifies the booker and queues confirmation and cancellation once per recipient", async () => {
@@ -523,5 +569,24 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await worker.workOnce();
     assert.equal(outgoing.length, 4);
     assert.ok(outgoing.slice(2).every(message => /ยกเลิก/.test(message.messages[0].text)));
+
+    const batchId = randomUUID();
+    const { time: _time, ...lineBooking } = payload;
+    const multiRequest = { ...lineBooking, requestId: batchId, times: ["12:00", "12:30"] };
+    const batchReply = await submit(multiRequest).expect(201);
+    assert.deepEqual(batchReply.body, {
+      date, slots: [{ start: "12:00", end: "12:30" }, { start: "12:30", end: "13:00" }],
+      line_notification: "queued",
+    });
+    assert.deepEqual((await submit(multiRequest).expect(201)).body, batchReply.body);
+    const { rows: [counts] } = await db.query(`
+      SELECT count(DISTINCT l.booking_id)::int AS bookings, count(o.id)::int AS confirmations,
+             bool_and(l.user_id = $2) AS verified_booker
+      FROM boss_appointments.bookings b
+      JOIN boss_appointments.line_bookings l ON l.booking_id = b.id
+      JOIN boss_appointments.line_outbox o ON o.booking_id = b.id AND o.kind = 'confirmed'
+      WHERE b.batch_id = $1
+    `, [batchId, booker]);
+    assert.deepEqual(counts, { bookings: 2, confirmations: 4, verified_booker: true });
   });
 });

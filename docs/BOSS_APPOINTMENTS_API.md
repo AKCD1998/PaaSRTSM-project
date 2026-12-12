@@ -8,7 +8,13 @@ Base: `/api/boss-appointments` on `admin-api`. This is the backend for นัด
 | --- | --- |
 | `GET /` | `accepting` is `true` so the form can show the date picker, plus `first_date`, `last_date`, and `timezone`. Availability is checked for each date. |
 | `GET /slots?date=YYYY-MM-DD` | `{ "times": ["09:00", "09:30"] }` |
-| `POST /bookings` | Send JSON `{ date, time, name, company, phone, purposes? }`; returns `201` with `{ date, start, end }` only |
+| `POST /bookings` | Send JSON `{ date, times, requestId, name, company, phone, purposes? }`; returns `201` with `{ date, slots: [{ start, end }] }`. Existing clients can send `time` instead of `times` and receive `{ date, start, end }`. |
+
+Send distinct start times for one Bangkok date and a client-generated UUID as
+`requestId`. All slots in a request are booked together, or none are saved. A
+retry with the same UUID and booking details returns the original result.
+`POST /line/bookings` accepts the same selection with a LINE ID token and a
+required purpose, and still queues confirmation and cancellation for each slot.
 
 Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. Closing today returns `403` for requests to list slots or book an appointment on the current Bangkok date. Later dates follow the weekly schedule and blocks. The booking endpoints return `409` when the selected start is outside the current availability and `429` when the booking attempt limit is reached. The API does not send email or SMS.
 
@@ -96,3 +102,9 @@ to the dedicated `boss_appointments` database before deploying the API. An exist
 closed switch applies to the Bangkok date when the migration runs. The closure
 expires at midnight in Bangkok. The public website and LINE page use the
 existing date-specific slots endpoint.
+
+### Book multiple times
+
+Apply [`008_add_booking_batches.sql`](../apps/admin-api/sql/boss-appointments/008_add_booking_batches.sql)
+to the dedicated `boss_appointments` database. Deploy the API first, then deploy
+the booking website, which also serves the LINE form.

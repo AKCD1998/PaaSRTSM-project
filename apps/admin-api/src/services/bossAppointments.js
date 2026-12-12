@@ -1,9 +1,13 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
+
 const SLOT_MINUTES = 30;
 const BOOKING_DAYS = 30;
 const CLOSED_TODAY = "วันนี้ปิดรับนัด กรุณาเลือกวันอื่น";
 const UNAVAILABLE = "เวลานี้ไม่ว่างแล้ว กรุณาเลือกเวลาใหม่";
+const CANCELED = "นัดเดิมถูกยกเลิกแล้ว กรุณาเลือกเวลาจองใหม่";
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const BOOKING_PURPOSES = new Set(["invoice_submission", "product_presentation"]);
@@ -159,6 +163,27 @@ const blockColumns = `
   to_char(ends_at, 'YYYY-MM-DD"T"HH24:MI') AS end
 `;
 
+function batchReceipt(date, bookings, lineBooking) {
+  const slots = bookings.map(({ start, end }) => ({ start, end }));
+  return { date, slots, ...(lineBooking && { line_notification: "queued" }) };
+}
+
+async function findBatchReceipt(client, requestId, fingerprint, date, lineBooking) {
+  const { rows: [batch] } = await client.query(
+    "SELECT fingerprint FROM boss_appointments.booking_batches WHERE id = $1", [requestId],
+  );
+  if (!batch) return null;
+  if (batch.fingerprint !== fingerprint) {
+    throw new AppointmentError(409, "ข้อมูลการจองเปลี่ยนไป กรุณาเลือกเวลาและลองอีกครั้ง");
+  }
+  const { rows: bookings } = await client.query(`
+    SELECT ${receiptColumns}, canceled_at FROM boss_appointments.bookings
+    WHERE batch_id = $1 ORDER BY starts_at
+  `, [requestId]);
+  if (bookings.some(({ canceled_at }) => canceled_at)) throw new AppointmentError(409, CANCELED);
+  return batchReceipt(date, bookings, lineBooking);
+}
+
 function createBossAppointmentsService(db, google = null, line = null) {
   return {
     async settings(includeHours = false) {
@@ -194,12 +219,21 @@ function createBossAppointmentsService(db, google = null, line = null) {
     },
 
     async reserve(body, lineBooking = null) {
-      const { date, time, name, company, phone, purposes = [] } = body || {};
+      const { date, time, times, requestId, name, company, phone, purposes = [] } = body || {};
       dateOnly(date);
+      const isBatch = times !== undefined;
       const number = typeof phone === "string" && phone.length <= 30 ? phone.replace(/[ ().-]/g, "") : "";
-      if (typeof time !== "string" || !TIME_PATTERN.test(time) || !/^\+?[0-9]{8,15}$/.test(number)) {
+      if (!/^\+?[0-9]{8,15}$/.test(number) ||
+          (!isBatch && (typeof time !== "string" || !TIME_PATTERN.test(time)))) {
         throw new AppointmentError(400, "กรุณาตรวจสอบเวลาและเบอร์โทรศัพท์");
       }
+      if (isBatch && (time !== undefined || typeof requestId !== "string" || !UUID.test(requestId) ||
+          !Array.isArray(times) || times.length === 0 || times.length > 24 * 60 / SLOT_MINUTES ||
+          times.some(value => typeof value !== "string" || !TIME_PATTERN.test(value)) ||
+          new Set(times).size !== times.length)) {
+        throw new AppointmentError(400, "กรุณาเลือกช่วงเวลาที่ต้องการจองให้ถูกต้อง");
+      }
+      const selected = isBatch ? [...times].sort() : [time];
       const visitor = contactText(name);
       const visitorCompany = contactText(company);
       if (!Array.isArray(purposes) || purposes.length > BOOKING_PURPOSES.size ||
@@ -208,35 +242,53 @@ function createBossAppointmentsService(db, google = null, line = null) {
         throw new AppointmentError(400, "กรุณาเลือกวัตถุประสงค์การนัดให้ถูกต้อง");
       }
       return withCalendarLock(db, async (client) => {
-        if (lineBooking) {
+        const batchId = isBatch ? requestId : null;
+        let fingerprint;
+        if (isBatch) {
+          fingerprint = createHash("sha256").update(JSON.stringify([
+            lineBooking?.userId ?? null, date, selected, visitor, visitorCompany, number, [...purposes].sort(),
+          ])).digest("hex");
+          const prior = await findBatchReceipt(client, batchId, fingerprint, date, lineBooking);
+          if (prior) return prior;
+        } else if (lineBooking) {
           const { rows: [prior] } = await client.query(`
             SELECT ${receiptColumns}, canceled_at
             FROM boss_appointments.bookings b JOIN boss_appointments.line_bookings l ON b.id = l.booking_id
             WHERE l.user_id = $1 AND l.request_id = $2
           `, [lineBooking.userId, lineBooking.requestId]);
-          if (prior?.canceled_at) throw new AppointmentError(409, "นัดเดิมถูกยกเลิกแล้ว กรุณาเลือกเวลาจองใหม่");
+          if (prior?.canceled_at) throw new AppointmentError(409, CANCELED);
           if (prior) return { date: prior.date, start: prior.start, end: prior.end, line_notification: "queued" };
         }
-        const times = await availability(client, date);
-        if (!times.includes(time)) throw new AppointmentError(409, UNAVAILABLE);
-        const { rows: [confirmation] } = await client.query(`
-          INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone, purposes)
-          VALUES ($1::timestamp, $2, $3, $4, $5)
-          RETURNING ${receiptColumns}
-        `, [`${date}T${time}`, visitor, visitorCompany, number, purposes]);
-        const { id, ...receipt } = confirmation;
-        if (google) await google.enqueue(client, id);
-        if (lineBooking) {
-          await client.query(`
-            INSERT INTO boss_appointments.line_bookings (booking_id, user_id, request_id)
-            VALUES ($1, $2, $3)
-          `, [id, lineBooking.userId, lineBooking.requestId]);
-          await line.enqueue(client, id, lineBooking.userId, "confirmed", {
-            ...receipt, name: visitor, company: visitorCompany, purposes,
-          });
-          return { ...receipt, line_notification: "queued" };
+        const available = await availability(client, date);
+        if (selected.some(value => !available.includes(value))) throw new AppointmentError(409, UNAVAILABLE);
+        if (isBatch) {
+          await client.query(
+            "INSERT INTO boss_appointments.booking_batches (id, fingerprint) VALUES ($1, $2)", [batchId, fingerprint],
+          );
         }
-        return receipt;
+        const { rows: bookings } = await client.query(`
+          INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone, purposes, batch_id)
+          SELECT slot, $2, $3, $4, $5, $6 FROM unnest($1::timestamp[]) AS selected(slot)
+          RETURNING ${receiptColumns}
+        `, [selected.map(value => `${date}T${value}`), visitor, visitorCompany, number, purposes, batchId]);
+        for (const { id, ...receipt } of bookings) {
+          if (google) await google.enqueue(client, id);
+          if (lineBooking) {
+            await client.query(`
+              INSERT INTO boss_appointments.line_bookings (booking_id, user_id, request_id)
+              VALUES ($1, $2, coalesce($3::uuid, gen_random_uuid()))
+            `, [id, lineBooking.userId, isBatch ? null : lineBooking.requestId]);
+            await line.enqueue(client, id, lineBooking.userId, "confirmed", {
+              ...receipt, name: visitor, company: visitorCompany, purposes,
+            });
+          }
+        }
+        if (isBatch) {
+          bookings.sort((first, second) => first.start.localeCompare(second.start));
+          return batchReceipt(date, bookings, lineBooking);
+        }
+        const { date: bookingDate, start, end } = bookings[0];
+        return { date: bookingDate, start, end, ...(lineBooking && { line_notification: "queued" }) };
       });
     },
 
@@ -335,4 +387,4 @@ function createBossAppointmentsService(db, google = null, line = null) {
   };
 }
 
-module.exports = { AppointmentError, UNAVAILABLE, createBossAppointmentsService };
+module.exports = { AppointmentError, UNAVAILABLE, UUID, createBossAppointmentsService };

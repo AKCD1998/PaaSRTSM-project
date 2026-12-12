@@ -3,12 +3,11 @@
 const { createHash, createHmac, timingSafeEqual } = require("node:crypto");
 const cookieParser = require("cookie-parser");
 const express = require("express");
-const { AppointmentError, UNAVAILABLE, createBossAppointmentsService } = require("../services/bossAppointments");
+const { AppointmentError, UNAVAILABLE, UUID, createBossAppointmentsService } = require("../services/bossAppointments");
 const { createBossAppointmentsOwnerAuth, SESSION_AGE_MS } = require("../services/bossAppointmentsOwnerAuth");
 const { scpdaClientIp: getClientIp } = require("../services/scpdaClientIp");
 
 const TOKEN = /^[A-Za-z0-9_-]{43,128}$/;
-const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const OWNER_ORIGIN = "https://paasrtsm-project.onrender.com";
 const SESSION_COOKIE = "__Secure-sc_boss_owner";
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/api/boss-appointments/owner" };
