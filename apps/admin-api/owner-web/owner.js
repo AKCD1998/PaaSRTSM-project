@@ -25,8 +25,6 @@ const calendarResults = document.querySelector("#calendar-results");
 const calendarToday = document.querySelector("#calendar-today");
 const calendarMode = document.querySelector("#calendar-mode");
 const agendaListView = document.querySelector("#agenda-list-view");
-const agendaDayTitle = document.querySelector("#agenda-day-title");
-const agendaDayItems = document.querySelector("#agenda-day-items");
 const agendaGoogleLink = document.querySelector(".agenda-google-link");
 const calendarMonthView = document.querySelector("#calendar-month-view");
 const monthTitle = document.querySelector("#calendar-month-title");
@@ -188,9 +186,7 @@ function showLogin() {
   calendarResults.hidden = true;
   calendar.replaceChildren();
   selectedAgendaDay = undefined;
-  agendaDayTitle.textContent = "";
   agendaGoogleLink.href = "https://calendar.google.com/calendar/r";
-  agendaDayItems.replaceChildren();
   displayedMonth = selectedMonthDay = undefined;
   monthEventsByDay.clear();
   monthDays.replaceChildren();
@@ -447,7 +443,7 @@ function searchableEvent({ item, blocked }, from) {
 
 function sizeCalendarScroll() {
   if (agendaListView.hidden || agendaPage.hidden || manage.hidden) return;
-  const entries = calendar.querySelectorAll(".agenda-entry");
+  const entries = calendar.querySelectorAll(".event");
   const scrollable = entries.length > 3;
   calendarScroll.classList.toggle("is-scrollable", scrollable);
   if (scrollable) {
@@ -459,28 +455,6 @@ function sizeCalendarScroll() {
     calendarScroll.style.removeProperty("max-block-size");
     calendarScroll.removeAttribute("tabindex");
   }
-}
-
-function agendaEntry({ item, blocked }, date) {
-  const entry = document.createElement("li");
-  const button = calendarButton("", () => selectAgendaDay(date, true), "agenda-entry");
-  button.setAttribute("aria-controls", "agenda-day-items");
-  if (blocked) button.classList.add("agenda-entry-block");
-  else if (item.source === "google") button.classList.add("agenda-entry-google");
-  const time = document.createElement("span");
-  time.className = "agenda-entry-time";
-  time.textContent = previewTime(item, date);
-  const title = document.createElement("span");
-  title.className = "agenda-entry-title";
-  title.textContent = blocked ? "บล็อกเวลา" : (item.title ?? item.name);
-  if (item.company) {
-    const company = document.createElement("small");
-    company.textContent = item.company;
-    title.append(company);
-  }
-  button.append(time, title);
-  entry.append(button);
-  return entry;
 }
 
 function renderCalendar(resetScroll = false) {
@@ -496,7 +470,6 @@ function renderCalendar(resetScroll = false) {
       currentDay = date;
       const section = document.createElement("section");
       section.className = "agenda-day";
-      section.classList.toggle("is-selected", date === selectedAgendaDay);
       const heading = document.createElement("h4");
       heading.id = `agenda-${date}`;
       const day = document.createElement("time");
@@ -508,7 +481,9 @@ function renderCalendar(resetScroll = false) {
       section.append(heading, entries);
       days.append(section);
     }
-    entries.append(agendaEntry(event, date));
+    const row = document.createElement("li");
+    row.append(eventCard(event));
+    entries.append(row);
   }
   if (!events.length) {
     const empty = document.createElement("p");
@@ -517,21 +492,13 @@ function renderCalendar(resetScroll = false) {
     days.append(empty);
   }
   calendar.replaceChildren(days);
+  const firstDay = events[0]?.first > from ? events[0].first : from;
+  agendaGoogleLink.href = `https://calendar.google.com/calendar/r/day/${firstDay.replaceAll("-", "/")}`;
   const count = `${terms.length ? "พบ" : "ทั้งหมด"} ${events.length} รายการ`;
   calendarResults.textContent = events.length > 3 ? `${count} · เลื่อนดูเพิ่มเติม` : count;
   calendarResults.hidden = !terms.length && events.length <= 3;
   if (resetScroll) calendarScroll.scrollTop = 0;
   sizeCalendarScroll();
-}
-
-function selectAgendaDay(day, moveFocus = false) {
-  const changed = selectedAgendaDay !== day;
-  selectedAgendaDay = day;
-  agendaDayTitle.textContent = thaiDay.format(bangkokDate(day));
-  agendaGoogleLink.href = `https://calendar.google.com/calendar/r/day/${day.replaceAll("-", "/")}`;
-  renderDayEvents(agendaDayItems, calendarEvents.filter(({ first, last }) => first <= day && day <= last));
-  renderCalendar(changed);
-  if (moveFocus) agendaDayTitle.focus();
 }
 
 async function fetchCalendar(from, until) {
@@ -551,9 +518,11 @@ async function loadCalendar(range = activeRange, selected = selectedAgendaDay) {
   const { from, through, preset } = range;
   const events = await fetchCalendar(from, addDateDays(through, 1));
   calendarEvents = events.map(event => searchableEvent(event, from));
-  if (range !== activeRange) calendarScroll.scrollTop = 0;
+  const day = selected >= from && selected <= through ? selected : from;
+  const resetScroll = range !== activeRange || selectedAgendaDay !== day;
   activeRange = range;
-  selectAgendaDay(selected >= from && selected <= through ? selected : from);
+  selectedAgendaDay = day;
+  renderCalendar(resetScroll);
   calendarFrom.value = from;
   calendarThrough.value = through;
   inheritedThrough = through;
