@@ -582,6 +582,10 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(confirmation.type, "flex");
     assert.match(confirmation.altText, /ยืนยันนัดหมายแล้ว.*12:00–12:30/);
     assert.equal(confirmation.contents.styles.header.backgroundColor, "#2511CB");
+    const [wordmark] = confirmation.contents.header.contents;
+    assert.equal(wordmark.type, "image");
+    assert.equal(wordmark.url, "https://sc-boss-appointments.onrender.com/assets/scappo-wordmark-v1.png");
+    assert.equal(wordmark.aspectRatio, "5:1");
     assert.equal(confirmation.contents.styles.body.backgroundColor, "#FFFFFF");
     assert.deepEqual(confirmation.contents.footer.contents[0].action, {
       type: "uri", label: "นัดหมายของฉัน", uri: "https://liff.line.me/2013130047-HyBtPDi5/?view=appointments",
@@ -602,6 +606,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     const [cancellation] = outgoing.slice(2).find(message => message.to === booker).messages;
     assert.match(cancellation.altText, /ยกเลิกนัดแล้ว/);
     assert.equal(cancellation.contents.styles.header.backgroundColor, "#A31936");
+    assert.deepEqual(cancellation.contents.header.contents[0], wordmark);
     assert.match(cancellation.contents.footer.contents[0].action.uri, /filter=history$/);
     assert.match(outgoing.slice(2).find(message => message.to === head).messages[0].text, /ยกเลิก/);
 
