@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=14">
-  <script defer src="./owner.js?v=16"></script>
+  <link rel="stylesheet" href="./owner.css?v=16">
+  <script defer src="./owner.js?v=18"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -75,11 +75,21 @@
           <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
           <div class="row agenda-actions">
             <button id="calendar-today" type="button" class="secondary" aria-pressed="false">วันนี้</button>
-            <button id="calendar-mode" type="button" aria-pressed="false" aria-controls="google-calendar-view">ปฏิทิน</button>
+            <button id="calendar-mode" type="button" aria-controls="calendar-month-view agenda-list-view">ปฏิทิน</button>
           </div>
         </div>
+        <p id="google-sync-status" class="muted" role="status" hidden></p>
         <div id="agenda-list-view" class="agenda-view">
-          <p id="google-sync-status" class="muted" role="status" hidden></p>
+          <div class="agenda-toolbar">
+            <div class="agenda-date-picker" role="group" aria-label="เปลี่ยนวันที่ในลิสต์">
+              <button id="agenda-prev" type="button" class="secondary" aria-label="วันก่อนหน้า">‹</button>
+              <label>วันที่ต้องการดู <input id="agenda-date" type="date" required></label>
+              <button id="agenda-next" type="button" class="secondary" aria-label="วันถัดไป">›</button>
+            </div>
+            <label class="calendar-search">ค้นหาในวาระ
+              <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
+            </label>
+          </div>
           <details class="calendar-range">
             <summary>กำหนดช่วงวันที่</summary>
             <form id="calendar-form" class="calendar-filter">
@@ -88,18 +98,47 @@
               <button type="submit">โหลดรายการ</button>
             </form>
           </details>
-          <label class="calendar-search">ค้นหารายการนัด
-            <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
-          </label>
-          <p id="calendar-results" class="muted" role="status" hidden></p>
-          <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
-            <div id="calendar" class="agenda-days"></div>
+          <div class="agenda-columns">
+            <section class="agenda-day-detail" aria-labelledby="agenda-day-title">
+              <h3 id="agenda-day-title" tabindex="-1"></h3>
+              <div id="agenda-day-items" class="stack"></div>
+            </section>
+            <section class="agenda-timeline" aria-labelledby="agenda-timeline-title">
+              <div class="agenda-timeline-head">
+                <h3 id="agenda-timeline-title">วาระนัดหมาย</h3>
+                <p id="calendar-results" class="muted" role="status" hidden></p>
+              </div>
+              <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
+                <div id="calendar"></div>
+              </div>
+              <a class="agenda-google-link" href="https://calendar.google.com/calendar/r" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
+            </section>
           </div>
         </div>
-        <div id="google-calendar-view" class="agenda-view" hidden>
-          <button id="google-calendar-view-toggle" type="button" class="secondary" aria-controls="google-calendar-frame" hidden>ดูแบบลิสต์</button>
-          <iframe id="google-calendar-frame" title="ปฏิทินนัดหมายรายเดือนใน Google Calendar" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
-          <p id="google-calendar-note" class="muted" hidden>ยังไม่มีปฏิทิน Google ที่เชื่อมกับหน้านี้</p>
+        <div id="calendar-month-view" class="agenda-view" hidden>
+          <div class="month-toolbar">
+            <div class="row month-nav" role="group" aria-label="เปลี่ยนเดือน">
+              <button id="month-prev" class="secondary" type="button" aria-label="เดือนก่อนหน้า">‹</button>
+              <h3 id="calendar-month-title" aria-live="polite"></h3>
+              <button id="month-next" class="secondary" type="button" aria-label="เดือนถัดไป">›</button>
+            </div>
+            <button id="month-today" class="secondary" type="button">วันนี้</button>
+          </div>
+          <table class="month-grid" aria-labelledby="calendar-month-title">
+            <thead>
+              <tr>
+                <th scope="col" abbr="อาทิตย์">อา.</th><th scope="col" abbr="จันทร์">จ.</th>
+                <th scope="col" abbr="อังคาร">อ.</th><th scope="col" abbr="พุธ">พ.</th>
+                <th scope="col" abbr="พฤหัสบดี">พฤ.</th><th scope="col" abbr="ศุกร์">ศ.</th>
+                <th scope="col" abbr="เสาร์">ส.</th>
+              </tr>
+            </thead>
+            <tbody id="calendar-month-days"></tbody>
+          </table>
+          <section class="month-day-detail" aria-labelledby="month-day-title">
+            <h3 id="month-day-title" tabindex="-1"></h3>
+            <div id="month-day-events" class="stack"></div>
+          </section>
           <a id="google-calendar-open" href="https://calendar.google.com/calendar/r/month" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
         </div>
       </section>
