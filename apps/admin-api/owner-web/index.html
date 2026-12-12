@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=17">
-  <script defer src="./owner.js?v=19"></script>
+  <link rel="stylesheet" href="./owner.css?v=19">
+  <script defer src="./owner.js?v=20"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -74,7 +74,7 @@
         <div class="section-head">
           <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
           <div class="row agenda-actions">
-            <button id="calendar-today" type="button" class="secondary" aria-pressed="false">วันนี้</button>
+            <button id="calendar-today" type="button" aria-pressed="false">วันนี้</button>
             <button id="calendar-mode" type="button" aria-controls="calendar-month-view agenda-list-view">ปฏิทิน</button>
           </div>
         </div>
@@ -88,22 +88,16 @@
               <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
             </label>
           </form>
-          <div class="agenda-columns">
-            <section class="agenda-day-detail" aria-labelledby="agenda-day-title">
-              <h3 id="agenda-day-title" tabindex="-1"></h3>
-              <div id="agenda-day-items" class="stack"></div>
-            </section>
-            <section class="agenda-timeline" aria-labelledby="agenda-timeline-title">
-              <div class="agenda-timeline-head">
-                <h3 id="agenda-timeline-title">วาระนัดหมาย</h3>
-                <p id="calendar-results" class="muted" role="status" hidden></p>
-              </div>
-              <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
-                <div id="calendar"></div>
-              </div>
-              <a class="agenda-google-link" href="https://calendar.google.com/calendar/r" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
-            </section>
-          </div>
+          <section class="agenda-timeline" aria-labelledby="agenda-timeline-title">
+            <div class="agenda-timeline-head">
+              <h3 id="agenda-timeline-title">วาระนัดหมาย</h3>
+              <p id="calendar-results" class="muted" role="status" hidden></p>
+            </div>
+            <div id="calendar-scroll" role="region" aria-label="รายการนัดและช่วงบล็อก">
+              <div id="calendar"></div>
+            </div>
+            <a class="agenda-google-link" href="https://calendar.google.com/calendar/r" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
+          </section>
         </div>
         <div id="calendar-month-view" class="agenda-view" hidden>
           <div class="month-toolbar">
@@ -112,7 +106,7 @@
               <h3 id="calendar-month-title" aria-live="polite"></h3>
               <button id="month-next" class="secondary" type="button" aria-label="เดือนถัดไป">›</button>
             </div>
-            <button id="month-today" class="secondary" type="button">วันนี้</button>
+            <button id="month-today" type="button">วันนี้</button>
           </div>
           <table class="month-grid" aria-labelledby="calendar-month-title">
             <thead>
