@@ -66,6 +66,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const sharedSlotsMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/004_allow_shared_appointment_slots.sql"), "utf8");
   const purposesMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/005_add_booking_purposes.sql"), "utf8");
   const lineMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/006_add_line_bookings.sql"), "utf8");
+  const todayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/007_scope_accepting_to_today.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -83,6 +84,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(purposesMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(todayMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -94,6 +97,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(migration);
   await db.query(ownerMigration);
   await db.query(sharedSlotsMigration);
+  await db.query(todayMigration);
   const { rows: [legacyBooking] } = await db.query(`
     INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone)
     VALUES ('2000-01-01 09:00', 'Legacy visitor', 'Fixture Company', '0800000000')
@@ -135,7 +139,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const status = (await api.get(base).expect(200)).body;
   assert.deepEqual(Object.keys(status).sort(), ["accepting", "first_date", "last_date", "timezone"]);
   assert.equal(status.timezone, "Asia/Bangkok");
-  assert.equal(status.accepting, false);
+  assert.equal(status.accepting, true);
+  assert.equal((await owner("get", "/settings").expect(200)).body.accepting, false);
   const today = Date.parse(`${status.first_date}T00:00:00Z`);
   const nextDay = new Date(today + 86_400_000);
   const date = nextDay.toISOString().slice(0, 10);
@@ -144,12 +149,14 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const slots = () => api.get(`${base}/slots`).query({ date });
   const calendar = () => owner("get", "/calendar").query({ from: date, until });
   const booking = { date, name: "ผู้แทนทดสอบ", company: "บริษัททดสอบ", phone: "+66 80000-0123" };
+  const todayBooking = { ...booking, date: status.first_date };
   const reserve = (time, visitor = booking) => api.post(`${base}/bookings`).send({ ...visitor, time });
 
   await api.get(`${base}/owner/calendar`).query({ from: date, until }).expect(401);
   await api.patch(`${base}/owner/settings`).send({ accepting: true }).expect(401);
-  await reserve("09:00").expect(403);
-  await slots().expect(403);
+  await reserve("09:00", todayBooking).expect(403);
+  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(403);
+  assert.deepEqual((await slots().expect(200)).body.times, []);
   const weekly_hours = [{ weekday, start: "09:00", end: "11:00" }];
   await owner("patch", "/settings").send({ weekly_hours, accepting: true }).expect(200);
   await db.query(migration);
@@ -159,6 +166,11 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const available = (await slots().expect(200)).body;
   assert.deepEqual(available, { times: ["09:00", "09:30", "10:00", "10:30"] });
   await api.get(`${base}/slots`).query({ date: "2026-02-30" }).expect(400);
+  await owner("patch", "/settings").send({ accepting: false }).expect(200);
+  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(403);
+  assert.deepEqual((await slots().expect(200)).body, available);
+  const nextWeek = new Date(today + 8 * 86_400_000).toISOString().slice(0, 10);
+  assert.deepEqual((await api.get(`${base}/slots`).query({ date: nextWeek }).expect(200)).body, available);
 
   for (const purposes of ["invoice_submission", ["other"], ["invoice_submission", "invoice_submission"]]) {
     await api.post(`${base}/bookings`)
@@ -208,10 +220,16 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await owner("post", `/bookings/${secondBooking.id}/cancel`).expect(204);
   assert.deepEqual((await calendar().expect(200)).body, { bookings: [], blocks: [] });
   assert.deepEqual((await slots().expect(200)).body.times, ["09:15", "09:45", "10:15"]);
+  await reserve("09:15", todayBooking).expect(403);
+  await owner("patch", "/settings").send({ accepting: true }).expect(200);
+  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200);
   await owner("patch", "/settings").send({ accepting: false }).expect(200);
-  await reserve("09:15").expect(403);
-  assert.deepEqual((await owner("get", "/settings").expect(200)).body.weekly_hours,
-    [{ weekday, start: "09:15", end: "11:00" }]);
+  await db.query("UPDATE boss_appointments.settings SET accepting_set_on = $1::date - 1", [todayBooking.date]);
+  await db.query(todayMigration);
+  const reopened = (await owner("get", "/settings").expect(200)).body;
+  assert.equal(reopened.accepting, true);
+  assert.deepEqual(reopened.weekly_hours, [{ weekday, start: "09:15", end: "11:00" }]);
+  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200);
 
   const malformed = (edge) => api.post(`${base}/bookings`).set("X-Forwarded-For", `192.0.2.23, ${edge}`)
     .type("json").send('{"phone":"private-test-contact"');
