@@ -16,6 +16,8 @@ const overlay = document.querySelector("#action-overlay");
 const overlayText = overlay.querySelector(".overlay-text");
 const hours = document.querySelector("#hours");
 const calendarForm = document.querySelector("#calendar-form");
+const calendarFrom = calendarForm.elements.from;
+const calendarThrough = calendarForm.elements.through;
 const calendar = document.querySelector("#calendar");
 const calendarScroll = document.querySelector("#calendar-scroll");
 const calendarSearch = document.querySelector("#calendar-search");
@@ -23,7 +25,6 @@ const calendarResults = document.querySelector("#calendar-results");
 const calendarToday = document.querySelector("#calendar-today");
 const calendarMode = document.querySelector("#calendar-mode");
 const agendaListView = document.querySelector("#agenda-list-view");
-const agendaDate = document.querySelector("#agenda-date");
 const agendaDayTitle = document.querySelector("#agenda-day-title");
 const agendaDayItems = document.querySelector("#agenda-day-items");
 const agendaGoogleLink = document.querySelector(".agenda-google-link");
@@ -49,6 +50,7 @@ let accepting = false;
 let blockId = "";
 let bookingWindow;
 let activeRange;
+let inheritedThrough;
 let selectedAgendaDay;
 let displayedMonth;
 let selectedMonthDay;
@@ -186,7 +188,7 @@ function showLogin() {
   calendarResults.hidden = true;
   calendar.replaceChildren();
   selectedAgendaDay = undefined;
-  agendaDate.value = agendaDayTitle.textContent = "";
+  agendaDayTitle.textContent = "";
   agendaGoogleLink.href = "https://calendar.google.com/calendar/r";
   agendaDayItems.replaceChildren();
   displayedMonth = selectedMonthDay = undefined;
@@ -524,7 +526,7 @@ function renderCalendar(resetScroll = false) {
 
 function selectAgendaDay(day, moveFocus = false) {
   const changed = selectedAgendaDay !== day;
-  selectedAgendaDay = agendaDate.value = day;
+  selectedAgendaDay = day;
   agendaDayTitle.textContent = thaiDay.format(bangkokDate(day));
   agendaGoogleLink.href = `https://calendar.google.com/calendar/r/day/${day.replaceAll("-", "/")}`;
   renderDayEvents(agendaDayItems, calendarEvents.filter(({ first, last }) => first <= day && day <= last));
@@ -552,8 +554,9 @@ async function loadCalendar(range = activeRange, selected = selectedAgendaDay) {
   if (range !== activeRange) calendarScroll.scrollTop = 0;
   activeRange = range;
   selectAgendaDay(selected >= from && selected <= through ? selected : from);
-  calendarForm.elements.from.value = from;
-  calendarForm.elements.through.value = through;
+  calendarFrom.value = from;
+  calendarThrough.value = through;
+  inheritedThrough = through;
   calendarToday.setAttribute("aria-pressed", String(preset === "today"));
 }
 
@@ -569,12 +572,6 @@ function agendaRangeForDay(day) {
   if (day >= bookingWindow.from && day <= bookingWindow.through) return bookingWindow;
   const days = (bangkokDate(bookingWindow.through) - bangkokDate(bookingWindow.from)) / 86_400_000;
   return { from: day, through: addDateDays(day, days) };
-}
-
-function navigateAgendaDay(day) {
-  const range = agendaRangeForDay(day);
-  if (range === activeRange) selectAgendaDay(day);
-  else run(() => loadCalendar(range, day));
 }
 
 function shiftMonth(month, amount) {
@@ -734,9 +731,36 @@ blockForm.addEventListener("submit", (event) => {
   }, "บันทึกช่วงบล็อกแล้ว");
 });
 
-calendarForm.addEventListener("submit", (event) => {
+function clearInheritedThrough() {
+  if (calendarThrough.value === inheritedThrough) calendarThrough.value = "";
+  inheritedThrough = undefined;
+}
+
+function updateCalendarFrom() {
+  if (calendarFrom.value !== activeRange.from) clearInheritedThrough();
+}
+
+calendarFrom.addEventListener("input", updateCalendarFrom);
+calendarFrom.addEventListener("change", updateCalendarFrom);
+calendarForm.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  const field = event.target;
+  if (field !== calendarFrom && field !== calendarThrough && field !== calendarSearch) return;
   event.preventDefault();
-  const { from, through } = Object.fromEntries(new FormData(calendarForm));
+  if (event.repeat || field === calendarSearch) return;
+  if (field === calendarFrom) {
+    if (!calendarFrom.reportValidity()) return;
+    clearInheritedThrough();
+    calendarThrough.focus();
+  } else {
+    calendarForm.requestSubmit();
+  }
+});
+calendarForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const from = calendarFrom.value;
+  updateCalendarFrom();
+  const through = calendarThrough.value || from;
   if (from > through) {
     showNotice("วันที่สิ้นสุดต้องเป็นวันเดียวกับหรือหลังวันเริ่มต้น", true);
     return;
@@ -747,17 +771,6 @@ calendarToday.addEventListener("click", () => run(() => {
   const { from } = bookingWindow;
   return loadCalendar(activeRange.preset === "today" ? bookingWindow : { from, through: from, preset: "today" }, from);
 }));
-document.querySelector("#agenda-prev").addEventListener("click", () => navigateAgendaDay(addDateDays(selectedAgendaDay, -1)));
-document.querySelector("#agenda-next").addEventListener("click", () => navigateAgendaDay(addDateDays(selectedAgendaDay, 1)));
-function applyAgendaDate() {
-  const day = agendaDate.value;
-  if (day === selectedAgendaDay) return;
-  const valid = agendaDate.validity.valid;
-  agendaDate.value = selectedAgendaDay;
-  if (valid) navigateAgendaDay(day);
-}
-agendaDate.addEventListener("change", applyAgendaDate);
-agendaDate.addEventListener("blur", applyAgendaDate);
 calendarMode.addEventListener("click", () => run(async () => {
   if (calendarMonthView.hidden) {
     await loadMonth(`${selectedAgendaDay.slice(0, 7)}-01`, selectedAgendaDay);

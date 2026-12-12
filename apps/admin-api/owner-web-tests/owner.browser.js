@@ -137,6 +137,10 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   const dayItems = agenda.locator("#agenda-day-items");
   const timeline = agenda.getByRole("region", { name: "รายการนัดและช่วงบล็อก" });
   const today = agenda.getByRole("button", { name: "วันนี้" });
+  const from = agenda.getByLabel("ตั้งแต่วันที่", { exact: true });
+  const through = agenda.getByLabel("ถึงวันที่", { exact: true });
+  const load = agenda.getByRole("button", { name: "โหลดรายการ" });
+  const search = agenda.getByRole("searchbox", { name: "ค้นหาในวาระ" });
   await expect(agenda.getByRole("button", { name: "ช่วงรับนัด", exact: true })).toHaveCount(0);
   await expect(agenda.getByRole("button", { name: "7 วันข้างหน้า", exact: true })).toHaveCount(0);
   await expect(today).toHaveAttribute("aria-pressed", "false");
@@ -144,6 +148,21 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   await expect(dateHeadings.nth(0)).toHaveAttribute("datetime", "2026-12-07");
   await expect(dateHeadings.nth(2)).toHaveAttribute("datetime", "2026-12-15");
   await expect(dayItems.getByRole("article")).toHaveCount(2);
+  await expect(agenda.getByLabel("วันที่ต้องการดู")).toHaveCount(0);
+  await expect(agenda.getByRole("button", { name: "วันก่อนหน้า" })).toHaveCount(0);
+  await expect(agenda.getByRole("button", { name: "วันถัดไป" })).toHaveCount(0);
+  const [fromBox, throughBox, loadBox, searchBox] = await Promise.all([
+    from.boundingBox(), through.boundingBox(), load.boundingBox(), search.boundingBox(),
+  ]);
+  expect(throughBox.x).toBeGreaterThanOrEqual(fromBox.x + fromBox.width);
+  if (testInfo.project.use.isMobile) {
+    expect(loadBox.y).toBeGreaterThan(throughBox.y);
+  } else {
+    const bottoms = [fromBox, throughBox, loadBox, searchBox].map(box => box.y + box.height);
+    expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThan(1);
+    expect(loadBox.x).toBeGreaterThan(throughBox.x + throughBox.width);
+  }
+  expect(searchBox.x).toBeGreaterThanOrEqual(loadBox.x + loadBox.width);
   const [detailsBox, timelineBox] = await Promise.all([
     agenda.locator(".agenda-day-detail").boundingBox(),
     agenda.locator(".agenda-timeline").boundingBox(),
@@ -151,18 +170,12 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   if (testInfo.project.use.isMobile) expect(timelineBox.y).toBeGreaterThan(detailsBox.y + detailsBox.height);
   else expect(timelineBox.x).toBeGreaterThan(detailsBox.x + detailsBox.width);
   await timeline.getByRole("button", { name: /13:00 Tomorrow Visitor/ }).click();
-  await expect(agenda.getByLabel("วันที่ต้องการดู")).toHaveValue("2026-12-08");
   await expect(agenda.locator("#agenda-day-title")).toBeFocused();
   await expect(dayItems.getByRole("article")).toHaveCount(1);
   await expect(dayItems.getByRole("link", { name: /โทร/ })).toBeVisible();
   await expect(dateHeadings.first()).toHaveAttribute("datetime", "2026-12-08");
   await expect(agenda.getByRole("link", { name: "เปิดใน Google Calendar" }))
     .toHaveAttribute("href", "https://calendar.google.com/calendar/r/day/2026/12/08");
-  await agenda.getByRole("button", { name: "วันถัดไป" }).click();
-  await expect(dayItems.getByText("ไม่มีนัดหรือช่วงบล็อกในวันนี้")).toBeVisible();
-  await expect(dateHeadings.first()).toHaveAttribute("datetime", "2026-12-15");
-  await agenda.getByRole("button", { name: "วันก่อนหน้า" }).click();
-  await expect(dayItems.getByRole("heading", { name: /Tomorrow Visitor/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" })).toBeHidden();
   await expect(page.locator("#calendar-period")).toHaveCount(0);
 
@@ -173,19 +186,39 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   await today.click();
   await expect(dateHeadings).toHaveCount(3);
 
-  await agenda.getByText("กำหนดช่วงวันที่", { exact: true }).click();
-  await agenda.getByLabel("ตั้งแต่วันที่", { exact: true }).fill("2026-12-15");
-  await agenda.getByLabel("ถึงวันที่", { exact: true }).fill("2026-12-15");
-  await agenda.getByRole("button", { name: "โหลดรายการ" }).click();
+  await expect(through).toHaveValue("2027-01-06");
+  await from.fill("2026-12-15");
+  await from.press("Enter");
+  await expect(through).toBeFocused();
+  await expect(through).toHaveValue("");
+  await expect(dateHeadings).toHaveCount(3);
+  await through.press("Enter");
   await expect(today).toHaveAttribute("aria-pressed", "false");
   await expect(dateHeadings).toHaveCount(1);
+  await expect(through).toHaveValue("2026-12-15");
   await expect(dayItems.getByRole("heading", { name: /Later Visitor/ })).toBeVisible();
   await expect(agenda.getByText("14:00–14:30 น.", { exact: true })).toBeVisible();
-  const dateInput = agenda.getByLabel("วันที่ต้องการดู");
-  await dateInput.fill("2026-12-08");
-  await dateInput.blur();
+
+  await from.fill("2026-12-08");
+  await from.press("Enter");
+  await expect(through).toBeFocused();
+  await through.fill("2026-12-15");
+  await through.press("Enter");
   await expect(dayItems.getByRole("heading", { name: /Tomorrow Visitor/ })).toBeVisible();
+  await expect(dateHeadings).toHaveCount(2);
   await expect(dateHeadings.first()).toHaveAttribute("datetime", "2026-12-08");
+  await expect(dateHeadings.last()).toHaveAttribute("datetime", "2026-12-15");
+
+  await from.fill("2026-12-09");
+  await search.fill("Later Visitor");
+  await search.press("Enter");
+  await expect(dayItems.getByRole("heading", { name: /Tomorrow Visitor/ })).toBeVisible();
+  await expect(timeline.getByRole("button")).toHaveCount(1);
+  await search.clear();
+  await load.click();
+  await expect(through).toHaveValue("2026-12-09");
+  await expect(dayItems.getByText("ไม่มีนัดหรือช่วงบล็อกในวันนี้")).toBeVisible();
+  await expect(timeline.getByRole("button")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 });
 

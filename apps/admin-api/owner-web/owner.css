@@ -113,14 +113,9 @@ button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 #calendar-today[aria-pressed="true"] { color: #fff; background: var(--primary); }
 #calendar-mode { color: #111; background: var(--brand-yellow); border-color: #a2a429; }
 .agenda-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-.calendar-range summary { width: fit-content; padding-block: .45rem; color: var(--primary); font-weight: 650; cursor: pointer; }
-.calendar-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 10rem)) auto; justify-content: start; align-items: end; gap: .65rem; margin-top: .45rem; }
-:is(.agenda-date-picker, .calendar-filter, #block-form) :is(input[type="date"], input[type="datetime-local"]) { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; }
-:is(.agenda-date-picker, .calendar-filter, #block-form) :is(input[type="date"], input[type="datetime-local"])::-webkit-date-and-time-value { text-align: start; }
-.agenda-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem 1.25rem; }
-.agenda-date-picker { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: .4rem; width: min(100%, 18rem); }
-.agenda-date-picker button { width: 2.75rem; padding: 0; font-size: 1.4rem; line-height: 1; }
-.calendar-search { width: min(100%, 28rem); }
+.calendar-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 10rem)) auto minmax(0, 1fr); align-items: end; gap: .65rem; }
+:is(.calendar-filter, #block-form) :is(input[type="date"], input[type="datetime-local"]) { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; }
+:is(.calendar-filter, #block-form) :is(input[type="date"], input[type="datetime-local"])::-webkit-date-and-time-value { text-align: start; }
 .calendar-search input { font-weight: 400; }
 .agenda-columns { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
 .agenda-day-detail, .agenda-timeline { display: grid; gap: .65rem; min-width: 0; }
@@ -341,7 +336,6 @@ main.login-mode {
   .summary-status { justify-items: start; text-align: left; }
   .summary-status .row { justify-content: flex-start; }
   .calendar-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .calendar-filter button { grid-column: 1 / -1; }
 }
 
 @media (max-width: 36rem) {

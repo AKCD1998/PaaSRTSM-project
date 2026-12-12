@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=16">
-  <script defer src="./owner.js?v=18"></script>
+  <link rel="stylesheet" href="./owner.css?v=17">
+  <script defer src="./owner.js?v=19"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -80,24 +80,14 @@
         </div>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
         <div id="agenda-list-view" class="agenda-view">
-          <div class="agenda-toolbar">
-            <div class="agenda-date-picker" role="group" aria-label="เปลี่ยนวันที่ในลิสต์">
-              <button id="agenda-prev" type="button" class="secondary" aria-label="วันก่อนหน้า">‹</button>
-              <label>วันที่ต้องการดู <input id="agenda-date" type="date" required></label>
-              <button id="agenda-next" type="button" class="secondary" aria-label="วันถัดไป">›</button>
-            </div>
+          <form id="calendar-form" class="calendar-filter">
+            <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
+            <label>ถึงวันที่ <input type="date" name="through"></label>
+            <button type="submit">โหลดรายการ</button>
             <label class="calendar-search">ค้นหาในวาระ
               <input id="calendar-search" type="search" placeholder="ชื่อ บริษัท หรือวันที่" autocomplete="off">
             </label>
-          </div>
-          <details class="calendar-range">
-            <summary>กำหนดช่วงวันที่</summary>
-            <form id="calendar-form" class="calendar-filter">
-              <label>ตั้งแต่วันที่ <input type="date" name="from" required></label>
-              <label>ถึงวันที่ <input type="date" name="through" required></label>
-              <button type="submit">โหลดรายการ</button>
-            </form>
-          </details>
+          </form>
           <div class="agenda-columns">
             <section class="agenda-day-detail" aria-labelledby="agenda-day-title">
               <h3 id="agenda-day-title" tabindex="-1"></h3>
