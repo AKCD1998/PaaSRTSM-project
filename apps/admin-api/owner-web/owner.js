@@ -740,6 +740,18 @@ function updateCalendarFrom() {
   if (calendarFrom.value !== activeRange.from) clearInheritedThrough();
 }
 
+function applyCalendarRange() {
+  if (!calendarFrom.reportValidity()) return;
+  const from = calendarFrom.value;
+  updateCalendarFrom();
+  const through = calendarThrough.value || from;
+  if (from > through) {
+    showNotice("วันที่สิ้นสุดต้องเป็นวันเดียวกับหรือหลังวันเริ่มต้น", true);
+    return;
+  }
+  run(() => loadCalendar({ from, through }, from));
+}
+
 calendarFrom.addEventListener("input", updateCalendarFrom);
 calendarFrom.addEventListener("change", updateCalendarFrom);
 calendarForm.addEventListener("keydown", event => {
@@ -753,19 +765,12 @@ calendarForm.addEventListener("keydown", event => {
     clearInheritedThrough();
     calendarThrough.focus();
   } else {
-    calendarForm.requestSubmit();
+    applyCalendarRange();
   }
-});
+}, { capture: true });
 calendarForm.addEventListener("submit", event => {
   event.preventDefault();
-  const from = calendarFrom.value;
-  updateCalendarFrom();
-  const through = calendarThrough.value || from;
-  if (from > through) {
-    showNotice("วันที่สิ้นสุดต้องเป็นวันเดียวกับหรือหลังวันเริ่มต้น", true);
-    return;
-  }
-  run(() => loadCalendar({ from, through }, from));
+  applyCalendarRange();
 });
 calendarToday.addEventListener("click", () => run(() => {
   const { from } = bookingWindow;
