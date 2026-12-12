@@ -151,7 +151,7 @@ async function withCalendarLock(db, update) {
 const bookingColumns = `
   id, to_char(starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
   to_char(starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end,
-  visitor_name AS name, company, phone, purposes
+  visitor_name AS name, company, phone, purposes, contact_email AS email
 `;
 const receiptColumns = `
   id, to_char(starts_at, 'YYYY-MM-DD') AS date,
@@ -295,23 +295,56 @@ function createBossAppointmentsService(db, google = null, line = null) {
     async myLineBookings(userId) {
       const { rows } = await db.query(`
         WITH appointments AS (
-          SELECT b.id, b.starts_at, b.purposes, b.canceled_at IS NOT NULL AS canceled,
+          SELECT b.id, b.starts_at, b.purposes, b.contact_email IS NOT NULL AS email_requested,
+                 b.canceled_at IS NOT NULL AS canceled,
                  b.starts_at + interval '30 minutes' <=
                    (statement_timestamp() AT TIME ZONE 'Asia/Bangkok') AS past
           FROM boss_appointments.line_bookings l
           JOIN boss_appointments.bookings b ON b.id = l.booking_id
           WHERE l.user_id = $1 AND b.starts_at >= ${bangkokToday} - 30
         )
-        SELECT to_char(starts_at, 'YYYY-MM-DD') AS date,
+        SELECT id, to_char(starts_at, 'YYYY-MM-DD') AS date,
                to_char(starts_at, 'HH24:MI') AS start,
                to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end,
-               purposes, canceled, past
+               purposes, canceled, past, email_requested
         FROM appointments
         ORDER BY (canceled OR past),
                  CASE WHEN NOT (canceled OR past) THEN starts_at END ASC,
                  starts_at DESC, id
       `, [userId]);
       return rows;
+    },
+
+    async requestCalendarInvite(id, userId, value) {
+      const email = typeof value === "string" ? value.trim() : "";
+      const parts = email.split("@");
+      const [mailbox, domain] = parts;
+      const validMailbox = /^[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]{1,64}$/i.test(mailbox) &&
+        !mailbox.startsWith(".") && !mailbox.endsWith(".") && !mailbox.includes("..");
+      const validDomain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(domain);
+      if (email.length > 254 || parts.length !== 2 || !validMailbox || !validDomain) {
+        throw new AppointmentError(400, "กรุณากรอกอีเมลให้ถูกต้อง");
+      }
+      if (!google?.ready) throw new AppointmentError(503, "ระบบส่งคำเชิญยังไม่พร้อม กรุณาลองใหม่ภายหลัง");
+      const normalized = `${mailbox}@${domain.toLowerCase()}`;
+      return withCalendarLock(db, async (client) => {
+        const { rows: [booking] } = await client.query(`
+          SELECT b.contact_email, b.canceled_at, b.starts_at + interval '30 minutes'
+              <= (statement_timestamp() AT TIME ZONE 'Asia/Bangkok') AS past
+          FROM boss_appointments.bookings b JOIN boss_appointments.line_bookings l ON l.booking_id = b.id
+          WHERE b.id = $1 AND l.user_id = $2
+        `, [id, userId]);
+        if (!booking) throw new AppointmentError(404, "ไม่พบนัดหมาย");
+        if (booking.canceled_at || booking.past) {
+          throw new AppointmentError(409, "นัดนี้สิ้นสุดหรือถูกยกเลิกแล้ว");
+        }
+        if (booking.contact_email) {
+          if (booking.contact_email.toLowerCase() === normalized.toLowerCase()) return;
+          throw new AppointmentError(409, "นัดนี้มีคำขอส่งคำเชิญแล้ว");
+        }
+        await client.query("UPDATE boss_appointments.bookings SET contact_email = $2 WHERE id = $1", [id, normalized]);
+        await google.enqueueInvite(client, id);
+      });
     },
 
     async updateSettings(body) {

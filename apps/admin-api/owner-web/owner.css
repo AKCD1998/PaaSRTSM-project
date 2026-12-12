@@ -98,6 +98,7 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 .event.google .event-source { background: var(--tint); border-color: rgba(0, 0, 254, .3); }
 .event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin-top: auto; padding-top: .55rem; }
 .event-phone { font-weight: 650; }
+.event-email { min-width: 0; overflow-wrap: anywhere; }
 
 .event.booking { grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; column-gap: 1rem; padding: 1.05rem 1.2rem; border-radius: .8rem; }
 .event-main { display: flex; flex-direction: column; gap: .4rem; min-width: 0; }

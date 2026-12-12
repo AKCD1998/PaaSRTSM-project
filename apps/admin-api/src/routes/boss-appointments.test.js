@@ -68,6 +68,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const lineMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/006_add_line_bookings.sql"), "utf8");
   const todayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/007_scope_accepting_to_today.sql"), "utf8");
   const batchMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/008_add_booking_batches.sql"), "utf8");
+  const contactMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/009_add_booking_contact_email.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -89,6 +90,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(batchMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(contactMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -109,6 +112,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(purposesMigration);
   await db.query(batchMigration);
   await db.query(batchMigration);
+  await db.query(contactMigration);
+  await db.query(contactMigration);
   const { rows: [migratedBooking] } = await db.query(
     "SELECT purposes, batch_id FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
   );
@@ -502,6 +507,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     let profilesRequested = 0;
     const outgoing = [];
     const acceptedKeys = new Set();
+    const inviteCalendar = calendarFixture({ date, until });
     const lineApp = createApp({
       config: loadConfig({
         BOSS_APPOINTMENTS_OWNER_TOKEN: token,
@@ -510,9 +516,16 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
         BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID: loginChannel,
         BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN: "fixture-access-token",
         BOSS_APPOINTMENTS_LINE_ADMIN_IDS: head,
+        BOSS_APPOINTMENTS_GOOGLE_ENABLED: "true",
+        BOSS_APPOINTMENTS_GOOGLE_CLIENT_ID: "fixture-client",
+        BOSS_APPOINTMENTS_GOOGLE_CLIENT_SECRET: "fixture-secret",
+        BOSS_APPOINTMENTS_GOOGLE_REFRESH_TOKEN: "fixture-refresh",
+        BOSS_APPOINTMENTS_GOOGLE_READ_CALENDAR_IDS: inviteCalendar.writeCalendar,
+        BOSS_APPOINTMENTS_GOOGLE_WRITE_CALENDAR_ID: inviteCalendar.writeCalendar,
         TRUST_PROXY: "true",
       }),
       db: legacyDb,
+      bossAppointmentsGoogleFetch: inviteCalendar.fetch,
       bossAppointmentsLineFetch: async (url, options) => {
         const target = new URL(url);
         if (target.pathname.endsWith("/verify")) {
@@ -651,13 +664,61 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     `, [lastAppointmentDate, purposes, booker, randomUUID()]);
     const own = await myAppointments({ accessToken, userId: head }).expect(200);
     assert.equal(own.headers["cache-control"], "private, no-store");
-    assert.deepEqual(own.body, { appointments: [
+    assert.equal(own.body.calendar_invites, true);
+    assert.deepEqual(own.body.appointments.map(({ id: _id, email_requested, ...booking }) => {
+      assert.equal(email_requested, false);
+      return booking;
+    }), [
       { date, start: "12:00", end: "12:30", purposes, canceled: false, past: false },
       { date, start: "12:30", end: "13:00", purposes, canceled: false, past: false },
       { date, start: "12:00", end: "12:30", purposes, canceled: true, past: false },
       { date: lastAppointmentDate, start: "09:00", end: "09:30", purposes, canceled: false, past: true },
-    ] });
+    ]);
     assert.deepEqual((await myAppointments({ accessToken: accessToken + "-other", userId: booker }).expect(200)).body,
-      { appointments: [] });
+      { appointments: [], calendar_invites: true });
+
+    const [upcoming, , canceled, past] = own.body.appointments;
+    const calendarWorker = lineApp.bossAppointmentsGoogle;
+    const nextCalendarJob = async () => {
+      await db.query("UPDATE boss_appointments.google_outbox SET next_attempt_at = '-infinity' WHERE booking_id = $1", [upcoming.id]);
+      assert.equal(await calendarWorker.workOnce(), true);
+    };
+    await nextCalendarJob();
+    assert.equal(inviteCalendar.inserts, 1);
+    assert.equal(inviteCalendar.invites, 0);
+    const invite = (id, body) => lineApi.post(`${base}/line/my-appointments/${id}/calendar-invite`)
+      .set("X-Forwarded-For", "198.51.100.240, 172.64.0.1").send(body);
+    const address = "visitor+book@example.test";
+    await invite(upcoming.id, { accessToken, email: "visitor@example.test\nother@example.test" }).expect(400);
+    await invite(upcoming.id, { accessToken: accessToken + "-other", userId: booker, email: address }).expect(404);
+    await invite(canceled.id, { accessToken, email: address }).expect(409);
+    await invite(past.id, { accessToken, email: address }).expect(409);
+    const requested = await invite(upcoming.id, { accessToken, email: address }).expect(202);
+    assert.deepEqual(requested.body, { email_requested: true });
+    assert.equal(inviteCalendar.invites, 0);
+    await invite(upcoming.id, { accessToken, email: address }).expect(202);
+    await invite(upcoming.id, { accessToken, email: "different@example.test" }).expect(409);
+    const saved = await myAppointments({ accessToken }).expect(200);
+    assert.equal(saved.body.appointments[0].email_requested, true);
+    assert.equal(JSON.stringify(saved.body).includes(address), false);
+    const ownerView = await lineOwner("get", `/calendar?from=${date}&until=${until}`)
+      .set("Cookie", cookie).expect(200);
+    assert.equal(ownerView.body.bookings.find(item => item.id === upcoming.id).email, address);
+
+    inviteCalendar.failAfterInvite = true;
+    await nextCalendarJob();
+    await nextCalendarJob();
+    assert.equal(inviteCalendar.inserts, 1);
+    assert.equal(inviteCalendar.invites, 1);
+    const [event] = inviteCalendar.events.values();
+    assert.deepEqual(event.attendees, [{ email: address }]);
+    assert.equal(event.guestsCanSeeOtherGuests, false);
+    assert.equal(event.guestsCanInviteOthers, false);
+    assert.equal(event.visibility, "private");
+    assert.equal(JSON.stringify(event).includes(booking.phone), false);
+    await lineOwner("post", `/bookings/${upcoming.id}/cancel`)
+      .set("Origin", "https://paasrtsm-project.onrender.com").set("Cookie", cookie).expect(204);
+    await nextCalendarJob();
+    assert.equal(inviteCalendar.cancellations, 1);
   });
 });

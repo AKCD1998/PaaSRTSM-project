@@ -8,7 +8,8 @@ function calendarFixture({ date, until }) {
   const events = new Map();
   const fixture = {
     writeCalendar, readCalendar, events, hiddenEvents: new Set(), calls: 0, tokenRefreshes: 0,
-    inserts: 0, deletes: 0, providerStatus: 0, failAfterInsert: false, paged: false,
+    inserts: 0, deletes: 0, invites: 0, cancellations: 0, providerStatus: 0,
+    failAfterInsert: false, failAfterInvite: false, paged: false,
   };
   const send = (payload, status = 200) => Response.json(payload, { status });
   let insertion;
@@ -55,9 +56,24 @@ function calendarFixture({ date, until }) {
       }
       return send(saved);
     }
+    if (options.method === "PATCH") {
+      const event = events.get(id);
+      assert.equal(calendarId, writeCalendar);
+      assert.equal(options.headers["If-Match"], event.etag);
+      assert.equal(url.searchParams.get("sendUpdates"), "all");
+      const updated = { ...event, ...JSON.parse(options.body), etag: '"invited"' };
+      events.set(id, updated);
+      fixture.invites += 1;
+      if (fixture.failAfterInvite) {
+        fixture.failAfterInvite = false;
+        throw new Error("lost invitation response");
+      }
+      return send(updated);
+    }
     if (options.method === "DELETE") {
       assert.equal(calendarId, writeCalendar);
       assert.equal(options.headers["If-Match"], events.get(id)?.etag);
+      if (url.searchParams.get("sendUpdates") === "all") fixture.cancellations += 1;
       if (events.delete(id)) fixture.deletes += 1;
       return new Response(null, { status: 204 });
     }

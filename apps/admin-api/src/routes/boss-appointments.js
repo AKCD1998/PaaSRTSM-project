@@ -73,7 +73,15 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
     const myBookingsLimit = rateLimit("line-appointments-ip", "เปิดรายการนัดบ่อยเกินไป กรุณารอสักครู่");
     router.post("/line/my-appointments", myBookingsLimit, requireJson, run(async (req, res) => {
       const userId = await verifyLineUser(req.body);
-      return res.json({ appointments: await service.myLineBookings(userId) });
+      const appointments = await service.myLineBookings(userId);
+      return res.json({ appointments, ...(google?.ready && { calendar_invites: true }) });
+    }));
+    const inviteLimit = rateLimit("line-calendar-invite-ip", "ส่งคำขอบ่อยเกินไป กรุณารอสักครู่");
+    router.post("/line/my-appointments/:id/calendar-invite", inviteLimit, requireJson, run(async (req, res) => {
+      const userId = await verifyLineUser(req.body);
+      if (!UUID.test(req.params.id)) return notFound(req, res);
+      await service.requestCalendarInvite(req.params.id, userId, req.body.email);
+      return res.status(202).json({ email_requested: true });
     }));
   }
 
