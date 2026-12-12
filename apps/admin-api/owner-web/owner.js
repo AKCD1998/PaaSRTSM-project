@@ -495,7 +495,7 @@ function updateGoogleCalendarFrame() {
   googleCalendarFrame.title = agenda ? "วาระนัดหมายใน Google Calendar" : "ปฏิทินนัดหมายรายเดือนใน Google Calendar";
   const url = new URL("https://calendar.google.com/calendar/embed");
   url.search = new URLSearchParams({
-    src: googleCalendarId, mode: googleCalendarMode, hl: "th", ctz: "Asia/Bangkok",
+    src: googleCalendarId, color: "#C43E00", mode: googleCalendarMode, hl: "th", ctz: "Asia/Bangkok",
     showTitle: "0", showNav: agenda ? "0" : "1", showDate: agenda ? "0" : "1",
     showPrint: "0", showTabs: "0", showCalendars: "0", showTz: "0",
   });
