@@ -50,6 +50,7 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, {
       bookings: [{
         id: "fixture-booking", name: "Fixture Visitor", company: "Fixture Company", phone: "0800000000",
+        email: "representative@example.test",
         start: "2026-12-07T09:00", end: "2026-12-07T09:30", source: "web",
         purposes: ["invoice_submission", "product_presentation"],
       }, {

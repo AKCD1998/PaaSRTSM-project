@@ -59,6 +59,8 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
   let refreshInFlight;
   const calendarPath = (id) => `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events`;
   const writePath = calendarPath(config.writeCalendarId);
+  const eventPath = (job) => `${writePath}/${encodeURIComponent(job.event_id)}`;
+  const eventFields = "id,status,etag,extendedProperties,attendees(email,optional,resource,responseStatus,additionalGuests,comment)";
 
   async function request(url, options) {
     try {
@@ -131,7 +133,7 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
   return {
     async find(job) {
       try {
-        return await api(`${writePath}/${encodeURIComponent(job.event_id)}?fields=id,status,etag,extendedProperties`);
+        return await api(`${eventPath(job)}?fields=${eventFields}`);
       } catch (error) {
         if ([404, 410].includes(error.status)) return null;
         throw error;
@@ -152,9 +154,21 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
       });
     },
 
-    async remove(job, etag) {
+    async invite(job, event) {
+      return api(`${eventPath(job)}?sendUpdates=all`, {
+        method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": event.etag },
+        body: JSON.stringify({
+          location: "สำนักงาน เอสซี กรุ๊ป",
+          attendees: [...(event.attendees ?? []), { email: job.contact_email }],
+          guestsCanInviteOthers: false,
+          guestsCanSeeOtherGuests: false,
+        }),
+      });
+    },
+
+    async remove(job, etag, notifyGuests) {
       try {
-        await api(`${writePath}/${encodeURIComponent(job.event_id)}?sendUpdates=none`, {
+        await api(`${eventPath(job)}?sendUpdates=${notifyGuests ? "all" : "none"}`, {
           method: "DELETE", headers: { "If-Match": etag },
         });
       } catch (error) {

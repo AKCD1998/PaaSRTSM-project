@@ -322,6 +322,12 @@ function calendarEvent(item, blocked) {
   phone.className = "event-phone";
   phone.textContent = `โทร ${item.phone}`;
   meta.append(phone);
+  if (item.email) {
+    const email = document.createElement("span");
+    email.className = "event-email";
+    email.textContent = item.email;
+    meta.append(email);
+  }
   main.append(meta);
 
   const side = document.createElement("div");

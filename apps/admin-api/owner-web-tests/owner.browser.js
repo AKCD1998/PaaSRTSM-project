@@ -116,6 +116,7 @@ test("web appointments can be canceled in the agenda and Google events stay read
   await expect(web.locator(".event-source")).toHaveText("เว็บ");
   await expect(web.locator(".event-purpose")).toHaveText("มาพบเพื่อ วางบิล, เสนอสินค้า");
   await expect(web.locator(".event-meta .event-phone")).toContainText("โทร");
+  await expect(web.locator(".event-meta .event-email")).toHaveText("representative@example.test");
   await expect(web.locator(".call-link")).toHaveAttribute("href", /^tel:\d+$/);
   await expect(web.getByRole("button", { name: "ยกเลิกนัด" })).toBeVisible();
   const google = page.getByRole("article").filter({ hasText: "Fixture Google all-day event" });

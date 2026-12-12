@@ -31,6 +31,10 @@ function matchesBooking(event, job) {
   return event?.id === job.event_id && event.extendedProperties?.private?.scBossBookingId === job.booking_id;
 }
 
+function hasContact(event, email) {
+  return Boolean(email && event.attendees?.some(guest => guest.email?.toLowerCase() === email.toLowerCase()));
+}
+
 const cancelUpdate = `
   desired_present = false, revision = revision + 1, attempts = 0,
   state = 'pending', next_attempt_at = statement_timestamp(), last_error = NULL
@@ -77,7 +81,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       if (!matchesBooking(event, job) || typeof event.etag !== "string" || !event.etag) {
         throw new CalendarProviderError("ownership_conflict");
       }
-      await provider.remove(job, event.etag);
+      await provider.remove(job, event.etag, hasContact(event, job.contact_email));
       return true;
     }
 
@@ -100,6 +104,10 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       throw new CalendarProviderError("ownership_conflict");
     }
     await client.query(`UPDATE ${outbox} SET insert_confirmed = true WHERE booking_id = $1`, [job.booking_id]);
+    if (job.contact_email && !hasContact(event, job.contact_email)) {
+      if (typeof event.etag !== "string" || !event.etag) throw new CalendarProviderError("invalid_response");
+      await provider.invite(job, event);
+    }
     return true;
   }
 
@@ -120,7 +128,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       `);
       const { rows: [job] } = await client.query(`
         WITH next_job AS (
-          SELECT o.booking_id,
+          SELECT o.booking_id, b.contact_email,
                  to_char(b.starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
                  to_char(b.starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end
           FROM ${outbox} o JOIN boss_appointments.bookings b ON b.id = o.booking_id
@@ -130,7 +138,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
         )
         UPDATE ${outbox} o SET attempts = o.attempts + 1
         FROM next_job j WHERE o.booking_id = j.booking_id
-        RETURNING o.*, j.start, j.end
+        RETURNING o.*, j.start, j.end, j.contact_email
       `);
       if (!job) return false;
       try {
@@ -159,6 +167,18 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       await client.query(`
         INSERT INTO ${outbox} (booking_id, calendar_id, event_id)
         VALUES ($1, $2, $3)
+      `, [bookingId, config.writeCalendarId, eventId]);
+    },
+
+    async enqueueInvite(client, bookingId) {
+      const eventId = `scboss${bookingId.replace(/-/g, "")}`;
+      await client.query(`
+        INSERT INTO ${outbox} (booking_id, calendar_id, event_id)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (booking_id) DO UPDATE
+        SET revision = google_outbox.revision + 1, attempts = 0, state = 'pending',
+            next_attempt_at = statement_timestamp(), last_error = NULL
+        WHERE google_outbox.desired_present
       `, [bookingId, config.writeCalendarId, eventId]);
     },
 
