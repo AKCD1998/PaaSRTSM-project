@@ -18,19 +18,36 @@ function parseBossAppointmentsLineConfig(env) {
 function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
   if (!db || !config?.enabled || !config.accessToken || !/^\d{5,24}$/.test(config.loginChannelId)) return null;
 
+  async function readIdentity(url, options = {}) {
+    const response = await fetchImpl(url, { ...options, redirect: "error" });
+    if ([400, 401, 403].includes(response.status)) return null;
+    if (!response.ok) throw new Error("LINE Login verification unavailable");
+    return response.json();
+  }
+
   async function verifyIdToken(token) {
-    const response = await fetchImpl("https://api.line.me/oauth2/v2.1/verify", {
+    const user = await readIdentity("https://api.line.me/oauth2/v2.1/verify", {
       method: "POST",
       body: new URLSearchParams({ id_token: token, client_id: config.loginChannelId }),
       signal: AbortSignal.timeout(7000),
-      redirect: "error",
     });
-    if ([400, 401, 403].includes(response.status)) return null;
-    if (!response.ok) throw new Error("LINE Login verification unavailable");
-    const user = await response.json();
-    if (user.iss !== "https://access.line.me" || user.aud !== config.loginChannelId ||
+    if (user?.iss !== "https://access.line.me" || user.aud !== config.loginChannelId ||
         typeof user.sub !== "string" || !LINE_USER.test(user.sub)) return null;
     return user.sub;
+  }
+
+  async function verifyAccessToken(token) {
+    const signal = AbortSignal.timeout(7000);
+    const query = new URLSearchParams({ access_token: token });
+    const claims = await readIdentity(`https://api.line.me/oauth2/v2.1/verify?${query}`, { signal });
+    if (claims?.client_id !== config.loginChannelId ||
+        !Number.isFinite(claims.expires_in) || claims.expires_in <= 0 ||
+        typeof claims.scope !== "string" || !claims.scope.split(/\s+/).includes("profile")) return null;
+
+    const profile = await readIdentity("https://api.line.me/v2/profile", {
+      headers: { Authorization: `Bearer ${token}` }, signal,
+    });
+    return typeof profile?.userId === "string" && LINE_USER.test(profile.userId) ? profile.userId : null;
   }
 
   async function enqueue(client, bookingId, userId, kind, details) {
@@ -104,6 +121,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
 
   return {
     verifyIdToken,
+    verifyAccessToken,
     enqueue,
     workOnce,
     startWorker({ intervalMs = 5000 } = {}) {
