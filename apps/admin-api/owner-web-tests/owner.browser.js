@@ -162,19 +162,17 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 });
 
-test("calendar mode shows the selected day's names and counts beside the Google agenda", async ({ page, context }, testInfo) => {
+test("calendar mode fills the panel with Google Calendar's month view and restores the searched list", async ({ page, context }, testInfo) => {
   if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
   await context.route(url => url.origin === "https://calendar.google.com" && url.pathname === "/calendar/embed",
-    route => route.fulfill({ contentType: "text/html", body: "<h1>Embedded schedule fixture</h1>" }));
+    route => route.fulfill({ contentType: "text/html", body: "<h1>Embedded calendar fixture</h1>" }));
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);
   const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
   const mode = agenda.getByRole("button", { name: "ปฏิทิน", exact: true });
   const search = agenda.getByRole("searchbox", { name: "ค้นหารายการนัด" });
   const frame = page.locator("#google-calendar-frame");
-  const day = page.locator("#calendar-day-view");
-  const date = day.getByLabel("วันที่ต้องการดู");
-  const count = day.locator("#calendar-day-count");
+  const month = page.locator("#calendar-month-view");
   await expect(mode).toHaveCSS("background-color", "rgb(252, 255, 89)");
   await expect(mode).toHaveCSS("color", "rgb(17, 17, 17)");
   await expect(frame).not.toHaveAttribute("src");
@@ -182,37 +180,24 @@ test("calendar mode shows the selected day's names and counts beside the Google 
   await mode.click();
   await expect(mode).toHaveAttribute("aria-pressed", "true");
   await expect(search).toBeHidden();
-  await expect(date).toHaveValue("2026-12-07");
-  await expect(count).toHaveText("1 นัด · 1 รายการจาก Google Calendar");
-  await expect(day.getByText("Fixture Visitor · Fixture Company", { exact: true })).toBeVisible();
-  await expect(day.getByText("09:00–09:30 น.", { exact: true })).toBeVisible();
+  await expect(agenda.getByRole("button", { name: "วันนี้", exact: true })).toBeHidden();
+  await expect(month).toBeVisible();
+  await expect(month.getByRole("article")).toHaveCount(0);
+  expect((await frame.boundingBox()).width).toBeCloseTo((await month.boundingBox()).width, 0);
   const embed = new URL(await frame.getAttribute("src"));
   expect(embed.origin + embed.pathname).toBe("https://calendar.google.com/calendar/embed");
   expect(embed.searchParams.get("src")).toBe("appointment-fixture@group.calendar.google.com");
-  expect(embed.searchParams.get("mode")).toBe("AGENDA");
-  expect(embed.searchParams.get("dates")).toBe("20261207/20261208");
+  expect(embed.searchParams.get("mode")).toBe("MONTH");
+  expect(embed.searchParams.get("showNav")).toBe("1");
+  expect(embed.searchParams.has("dates")).toBe(false);
+  await expect(month.getByRole("link", { name: "เปิดใน Google Calendar" }))
+    .toHaveAttribute("href", "https://calendar.google.com/calendar/r/month");
   await frame.scrollIntoViewIfNeeded();
-  await expect(frame.contentFrame().getByRole("heading", { name: "Embedded schedule fixture" })).toBeVisible();
-
-  await day.getByRole("button", { name: "วันถัดไป" }).click();
-  await expect(date).toHaveValue("2026-12-08");
-  await expect(count).toHaveText("1 นัด");
-  await expect(day.getByText("Tomorrow Visitor", { exact: false })).toBeVisible();
-  await expect(day.getByRole("link", { name: "เปิดใน Google Calendar" }))
-    .toHaveAttribute("href", "https://calendar.google.com/calendar/r/day/2026/12/08");
-  expect(new URL(await frame.getAttribute("src")).searchParams.get("dates")).toBe("20261208/20261209");
-
-  await date.fill("2026-12-09");
-  await date.blur();
-  await expect(count).toHaveText("0 นัด");
-  await expect(day.getByText("ไม่มีนัดหรือช่วงบล็อกในวันนี้")).toBeVisible();
-  await day.getByRole("button", { name: "วันก่อนหน้า" }).click();
-  await expect(date).toHaveValue("2026-12-08");
-  await agenda.getByRole("button", { name: "วันนี้", exact: true }).click();
-  await expect(date).toHaveValue("2026-12-07");
+  await expect(frame.contentFrame().getByRole("heading", { name: "Embedded calendar fixture" })).toBeVisible();
   await mode.click();
   await expect(mode).toHaveAttribute("aria-pressed", "false");
   await expect(frame).not.toHaveAttribute("src");
+  await expect(agenda.getByRole("button", { name: "วันนี้", exact: true })).toBeVisible();
   await expect(search).toHaveValue("later visitor");
   await expect(agenda.getByText("Later Visitor", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
