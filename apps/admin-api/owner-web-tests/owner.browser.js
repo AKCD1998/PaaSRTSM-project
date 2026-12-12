@@ -270,6 +270,11 @@ test("the month shows highlighted bookings and switches back to the native agend
   await mode.click();
   await expect(search).toBeHidden();
   await expect(monthView.getByRole("table", { name: "ธันวาคม 2569" })).toBeVisible();
+  const monthToday = agenda.getByRole("button", { name: "วันนี้", exact: true });
+  const listToggle = agenda.getByRole("button", { name: "ดูแบบลิสต์", exact: true });
+  const [todayBox, toggleBox] = await Promise.all([monthToday.boundingBox(), listToggle.boundingBox()]);
+  expect(Math.abs(todayBox.y - toggleBox.y)).toBeLessThan(1);
+  expect(toggleBox.x).toBeGreaterThan(todayBox.x + todayBox.width);
   await expect(monthView.locator("[data-date='2026-12-01']")).toBeVisible();
   await expect(monthView.locator("[data-date='2026-12-31']")).toBeVisible();
   const today = monthView.locator("[data-date='2026-12-07']");
@@ -306,7 +311,31 @@ test("the month shows highlighted bookings and switches back to the native agend
   await expect(monthView.locator("[data-date='2027-01-01']")).toHaveAttribute("aria-pressed", "true");
   await monthView.getByRole("button", { name: "เดือนก่อนหน้า" }).click();
   await expect(monthView.getByRole("table", { name: "ธันวาคม 2569" })).toBeVisible();
-  await monthView.getByRole("button", { name: "วันนี้", exact: true }).click();
+  const monthPicker = monthView.locator("#month-picker");
+  const pickerToggle = monthPicker.getByRole("button", { name: "ธันวาคม 2569", exact: true });
+  const monthField = monthPicker.getByRole("combobox", { name: "เดือน", exact: true });
+  const yearField = monthPicker.getByRole("spinbutton", { name: "ปี พ.ศ.", exact: true });
+  await expect(monthField).toBeHidden();
+  await pickerToggle.click();
+  await expect(pickerToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(monthField).toHaveValue("12");
+  await expect(yearField).toHaveValue("2569");
+  const pickerBox = await monthPicker.locator("form").boundingBox();
+  expect(pickerBox.x).toBeGreaterThanOrEqual(0);
+  expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(page.viewportSize().width);
+  await yearField.press("Escape");
+  await expect(monthField).toBeHidden();
+  await expect(pickerToggle).toBeFocused();
+
+  await pickerToggle.click();
+  await monthField.selectOption("02");
+  await yearField.fill("2571");
+  await monthPicker.getByRole("button", { name: "ไปยังเดือน", exact: true }).click();
+  await expect(monthView.getByRole("table", { name: "กุมภาพันธ์ 2571" })).toBeVisible();
+  await expect(monthView.locator("[data-date='2028-02-29']")).toBeVisible();
+  await expect(monthField).toBeHidden();
+  await monthToday.click();
+  await expect(monthView.getByRole("table", { name: "ธันวาคม 2569" })).toBeVisible();
   await expect(today).toHaveAttribute("aria-pressed", "true");
 
   await agenda.getByRole("button", { name: "ดูแบบลิสต์", exact: true }).click();
