@@ -191,6 +191,7 @@ test("Google Calendar switches between month and agenda and restores the searche
   const embed = new URL(await frame.getAttribute("src"));
   expect(embed.origin + embed.pathname).toBe("https://calendar.google.com/calendar/embed");
   expect(embed.searchParams.get("src")).toBe("appointment-fixture@group.calendar.google.com");
+  expect(embed.searchParams.get("color")).toBe("#C43E00");
   expect(embed.searchParams.get("mode")).toBe("MONTH");
   expect(embed.searchParams.get("showNav")).toBe("1");
   expect(embed.searchParams.has("dates")).toBe(false);
@@ -203,6 +204,7 @@ test("Google Calendar switches between month and agenda and restores the searche
   const agendaEmbed = new URL(await frame.getAttribute("src"));
   expect(agendaEmbed.searchParams.get("mode")).toBe("AGENDA");
   expect(agendaEmbed.searchParams.get("src")).toBe(embed.searchParams.get("src"));
+  expect(agendaEmbed.searchParams.get("color")).toBe(embed.searchParams.get("color"));
   await expect(frame.contentFrame().getByRole("heading", { name: "Embedded agenda fixture" })).toBeVisible();
   await expect(search).toBeHidden();
   await googleView.getByRole("button", { name: "ดูแบบเดือน", exact: true }).click();
