@@ -530,9 +530,9 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
           });
         }
         if (target.pathname === "/v2/profile") {
-          assert.equal(options.headers.Authorization, `Bearer ${accessToken}`);
+          assert.ok([`Bearer ${accessToken}`, `Bearer ${accessToken}-other`].includes(options.headers.Authorization));
           profilesRequested += 1;
-          return Response.json({ userId: booker });
+          return Response.json({ userId: options.headers.Authorization.endsWith("-other") ? head : booker });
         }
         assert.equal(url, "https://api.line.me/v2/bot/message/push");
         const key = options.headers["X-Line-Retry-Key"];
@@ -573,6 +573,15 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await worker.workOnce();
     await worker.workOnce();
     assert.deepEqual(outgoing.map(message => message.to).sort(), [booker, head]);
+    const [confirmation] = outgoing.find(message => message.to === booker).messages;
+    assert.equal(confirmation.type, "flex");
+    assert.match(confirmation.altText, /ยืนยันนัดหมายแล้ว.*12:00–12:30/);
+    assert.equal(confirmation.contents.styles.header.backgroundColor, "#2511CB");
+    assert.equal(confirmation.contents.styles.body.backgroundColor, "#FFFFFF");
+    assert.deepEqual(confirmation.contents.footer.contents[0].action, {
+      type: "uri", label: "นัดหมายของฉัน", uri: "https://liff.line.me/2013130047-HyBtPDi5/?view=appointments",
+    });
+    assert.match(JSON.stringify(confirmation.contents.body), /วางบิล.*เสนอสินค้า/);
     assert.match(outgoing.find(message => message.to === head).messages[0].text, /บริษัททดสอบ[\s\S]*วางบิล[\s\S]*เสนอสินค้า/);
 
     const login = await lineOwner("post", "/auth/login").set("Origin", "https://paasrtsm-project.onrender.com")
@@ -585,7 +594,11 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await worker.workOnce();
     await worker.workOnce();
     assert.equal(outgoing.length, 4);
-    assert.ok(outgoing.slice(2).every(message => /ยกเลิก/.test(message.messages[0].text)));
+    const [cancellation] = outgoing.slice(2).find(message => message.to === booker).messages;
+    assert.match(cancellation.altText, /ยกเลิกนัดแล้ว/);
+    assert.equal(cancellation.contents.styles.header.backgroundColor, "#A31936");
+    assert.match(cancellation.contents.footer.contents[0].action.uri, /filter=history$/);
+    assert.match(outgoing.slice(2).find(message => message.to === head).messages[0].text, /ยกเลิก/);
 
     const batchId = randomUUID();
     const { time: _time, idToken: _idToken, ...lineBooking } = payload;
@@ -611,5 +624,30 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
       WHERE b.batch_id = $1
     `, [batchId, booker]);
     assert.deepEqual(counts, { bookings: 2, confirmations: 4, verified_booker: true });
+
+    const myAppointments = (credentials) => lineApi.post(`${base}/line/my-appointments`)
+      .set("X-Forwarded-For", "198.51.100.241, 172.64.0.1").send(credentials);
+    await myAppointments({ userId: booker }).expect(400);
+    await myAppointments({ accessToken: accessToken + "-wrong-channel" }).expect(401);
+    const lastAppointmentDate = new Date(today - 86_400_000).toISOString().slice(0, 10);
+    await db.query(`
+      WITH past_booking AS (
+        INSERT INTO boss_appointments.bookings (starts_at, visitor_name, company, phone, purposes)
+        VALUES ($1::date + time '09:00', 'Fixture visitor', 'Fixture company', '0800000000', $2)
+        RETURNING id
+      )
+      INSERT INTO boss_appointments.line_bookings (booking_id, user_id, request_id)
+      SELECT id, $3, $4 FROM past_booking
+    `, [lastAppointmentDate, purposes, booker, randomUUID()]);
+    const own = await myAppointments({ accessToken, userId: head }).expect(200);
+    assert.equal(own.headers["cache-control"], "private, no-store");
+    assert.deepEqual(own.body, { appointments: [
+      { date, start: "12:00", end: "12:30", purposes, canceled: false, past: false },
+      { date, start: "12:30", end: "13:00", purposes, canceled: false, past: false },
+      { date, start: "12:00", end: "12:30", purposes, canceled: true, past: false },
+      { date: lastAppointmentDate, start: "09:00", end: "09:30", purposes, canceled: false, past: true },
+    ] });
+    assert.deepEqual((await myAppointments({ accessToken: accessToken + "-other", userId: booker }).expect(200)).body,
+      { appointments: [] });
   });
 });

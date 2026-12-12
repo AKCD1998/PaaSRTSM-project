@@ -1,9 +1,18 @@
 "use strict";
 
+const { appointmentMessage } = require("./bossAppointmentsLineMessage");
+
 const LINE_USER = /^U[0-9a-f]{32}$/;
 const outbox = "boss_appointments.line_outbox";
 const purposes = { invoice_submission: "วางบิล (บัญชี)", product_presentation: "เสนอสินค้า (จัดซื้อ)" };
 const ownerPage = "https://paasrtsm-project.onrender.com/boss-appointments/owner/";
+const flexPrefix = "flex:";
+
+function pushMessage(message) {
+  // Previously queued messages are plain text and retain their original content.
+  if (message.startsWith(flexPrefix)) return JSON.parse(message.slice(flexPrefix.length));
+  return { type: "text", text: message };
+}
 
 function parseBossAppointmentsLineConfig(env) {
   return {
@@ -60,9 +69,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
     const time = `${details.date} เวลา ${details.start}–${details.end} น. (เวลาไทย)`;
     const reason = details.purposes.map(purpose => purposes[purpose]).join(" และ ");
     const status = kind === "confirmed" ? "มีนัดใหม่" : "ยกเลิกนัดแล้ว";
-    const representative = kind === "confirmed"
-      ? `คุณได้นัดหมายคุณทรงพล บริษัท เอสซี กรุ๊ป ที่สำนักงานแล้ว\n${time}\n${reason}\n\nหากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE`
-      : `นัดหมายกับคุณทรงพลที่สำนักงานถูกยกเลิกแล้ว\n${time}\n${reason}`;
+    const representative = flexPrefix + JSON.stringify(appointmentMessage(kind, details, reason));
     const administrator = `${status}\n${details.name} จาก ${details.company}\n${time}\n${reason}\n\nหากต้องการเลื่อนหรือยกเลิก กรุณาติดต่อผู้แทนก่อนดำเนินการ\n${ownerPage}`;
     const admins = config.adminIds.filter(id => id !== userId);
     await client.query(`
@@ -98,7 +105,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
             "Content-Type": "application/json",
             "X-Line-Retry-Key": job.id,
           },
-          body: JSON.stringify({ to: job.recipient, messages: [{ type: "text", text: job.message }] }),
+          body: JSON.stringify({ to: job.recipient, messages: [pushMessage(job.message)] }),
           signal: AbortSignal.timeout(8000),
           redirect: "error",
         });

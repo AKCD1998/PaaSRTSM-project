@@ -292,6 +292,28 @@ function createBossAppointmentsService(db, google = null, line = null) {
       });
     },
 
+    async myLineBookings(userId) {
+      const { rows } = await db.query(`
+        WITH appointments AS (
+          SELECT b.id, b.starts_at, b.purposes, b.canceled_at IS NOT NULL AS canceled,
+                 b.starts_at + interval '30 minutes' <=
+                   (statement_timestamp() AT TIME ZONE 'Asia/Bangkok') AS past
+          FROM boss_appointments.line_bookings l
+          JOIN boss_appointments.bookings b ON b.id = l.booking_id
+          WHERE l.user_id = $1 AND b.starts_at >= ${bangkokToday} - 30
+        )
+        SELECT to_char(starts_at, 'YYYY-MM-DD') AS date,
+               to_char(starts_at, 'HH24:MI') AS start,
+               to_char(starts_at + interval '30 minutes', 'HH24:MI') AS end,
+               purposes, canceled, past
+        FROM appointments
+        ORDER BY (canceled OR past),
+                 CASE WHEN NOT (canceled OR past) THEN starts_at END ASC,
+                 starts_at DESC, id
+      `, [userId]);
+      return rows;
+    },
+
     async updateSettings(body) {
       const { accepting, weekly_hours: hours } = body || {};
       if ((accepting === undefined && hours === undefined) ||
