@@ -498,6 +498,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     const booker = "U" + "1".repeat(32);
     const head = "U" + "2".repeat(32);
     const lineToken = "fixture-line-id-token-only";
+    const accessToken = "fixture-line-access-token-only";
+    let profilesRequested = 0;
     const outgoing = [];
     const acceptedKeys = new Set();
     const lineApp = createApp({
@@ -512,10 +514,25 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
       }),
       db: legacyDb,
       bossAppointmentsLineFetch: async (url, options) => {
-        if (url.endsWith("/verify")) {
-          assert.equal(options.body.get("client_id"), loginChannel);
-          if (options.body.get("id_token") !== lineToken) return new Response(null, { status: 400 });
-          return Response.json({ iss: "https://access.line.me", sub: booker, aud: loginChannel });
+        const target = new URL(url);
+        if (target.pathname.endsWith("/verify")) {
+          if (options.method === "POST") {
+            assert.equal(options.body.get("client_id"), loginChannel);
+            if (options.body.get("id_token") !== lineToken) return new Response(null, { status: 400 });
+            return Response.json({ iss: "https://access.line.me", sub: booker, aud: loginChannel });
+          }
+          const access = target.searchParams.get("access_token");
+          if (!access?.startsWith(accessToken)) return new Response(null, { status: 400 });
+          return Response.json({
+            client_id: access.endsWith("-wrong-channel") ? "99999999" : loginChannel,
+            expires_in: access.endsWith("-expired") ? 0 : 3200,
+            scope: access.endsWith("-no-profile") ? "openid" : "profile openid",
+          });
+        }
+        if (target.pathname === "/v2/profile") {
+          assert.equal(options.headers.Authorization, `Bearer ${accessToken}`);
+          profilesRequested += 1;
+          return Response.json({ userId: booker });
         }
         assert.equal(url, "https://api.line.me/v2/bot/message/push");
         const key = options.headers["X-Line-Retry-Key"];
@@ -571,14 +588,20 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.ok(outgoing.slice(2).every(message => /ยกเลิก/.test(message.messages[0].text)));
 
     const batchId = randomUUID();
-    const { time: _time, ...lineBooking } = payload;
-    const multiRequest = { ...lineBooking, requestId: batchId, times: ["12:00", "12:30"] };
+    const { time: _time, idToken: _idToken, ...lineBooking } = payload;
+    const multiRequest = { ...lineBooking, requestId: batchId, times: ["12:00", "12:30"], accessToken };
+    for (const suffix of ["-wrong-channel", "-expired", "-no-profile"]) {
+      await submit({ ...multiRequest, accessToken: accessToken + suffix }).expect(401);
+    }
+    await submit({ ...multiRequest, idToken: lineToken }).expect(400);
+    assert.equal(profilesRequested, 0);
     const batchReply = await submit(multiRequest).expect(201);
     assert.deepEqual(batchReply.body, {
       date, slots: [{ start: "12:00", end: "12:30" }, { start: "12:30", end: "13:00" }],
       line_notification: "queued",
     });
     assert.deepEqual((await submit(multiRequest).expect(201)).body, batchReply.body);
+    assert.equal(profilesRequested, 2);
     const { rows: [counts] } = await db.query(`
       SELECT count(DISTINCT l.booking_id)::int AS bookings, count(o.id)::int AS confirmations,
              bool_and(l.user_id = $2) AS verified_booker

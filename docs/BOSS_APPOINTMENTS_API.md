@@ -13,8 +13,11 @@ Base: `/api/boss-appointments` on `admin-api`. This is the backend for นัด
 Send distinct start times for one Bangkok date and a client-generated UUID as
 `requestId`. All slots in a request are booked together, or none are saved. A
 retry with the same UUID and booking details returns the original result.
-`POST /line/bookings` accepts the same selection with a LINE ID token and a
-required purpose, and still queues confirmation and cancellation for each slot.
+`POST /line/bookings` accepts the same selection with a required purpose and
+either `accessToken` or `idToken` from the LIFF SDK. The server verifies the
+token, checks that it belongs to the configured LINE Login channel, and obtains
+the user ID directly from LINE. Confirmation and cancellation are queued for
+each slot.
 
 Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. Closing today returns `403` for requests to list slots or book an appointment on the current Bangkok date. Later dates follow the weekly schedule and blocks. The booking endpoints return `409` when the selected start is outside the current availability and `429` when the booking attempt limit is reached. The API does not send email or SMS.
 

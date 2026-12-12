@@ -8,6 +8,7 @@ const { createBossAppointmentsOwnerAuth, SESSION_AGE_MS } = require("../services
 const { scpdaClientIp: getClientIp } = require("../services/scpdaClientIp");
 
 const TOKEN = /^[A-Za-z0-9_-]{43,128}$/;
+const LINE_BEARER = /^[A-Za-z0-9._~+/-]+={0,2}$/;
 const OWNER_ORIGIN = "https://paasrtsm-project.onrender.com";
 const SESSION_COOKIE = "__Secure-sc_boss_owner";
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/api/boss-appointments/owner" };
@@ -48,12 +49,15 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
   }));
   if (line) {
     router.post("/line/bookings", bookingRateLimit, requireJson, run(async (req, res) => {
-      const { idToken, requestId } = req.body || {};
-      if (typeof idToken !== "string" || idToken.length < 20 || idToken.length > 6000 ||
+      const { idToken, accessToken, requestId } = req.body || {};
+      const usesAccessToken = accessToken !== undefined;
+      const credential = usesAccessToken ? accessToken : idToken;
+      if (typeof credential !== "string" || credential.length < 20 || credential.length > 6000 ||
+          (usesAccessToken && (idToken !== undefined || !LINE_BEARER.test(credential))) ||
           typeof requestId !== "string" || !UUID.test(requestId)) {
         throw new AppointmentError(400, "กรุณาเปิดฟอร์มจาก LINE แล้วลองอีกครั้ง");
       }
-      const userId = await line.verifyIdToken(idToken);
+      const userId = await (usesAccessToken ? line.verifyAccessToken(credential) : line.verifyIdToken(credential));
       if (!userId) throw new AppointmentError(401, "กรุณาเข้าสู่ระบบ LINE อีกครั้ง");
       return res.status(201).json(await service.reserve(req.body, { userId, requestId }));
     }));
