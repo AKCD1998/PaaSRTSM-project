@@ -1,16 +1,16 @@
 # Boss appointments API
 
-Base: `/api/boss-appointments` on `admin-api`. This is the backend for นัดพบหัวหน้า. All dates and times are Bangkok local time. Slots are 30 minutes long and can be booked today through 30 calendar days ahead. The calendar starts closed with no weekly hours.
+Base: `/api/boss-appointments` on `admin-api`. This is the backend for นัดพบหัวหน้า. All dates and times are Bangkok local time. Slots are 30 minutes long and can be booked today through 30 calendar days ahead. The calendar starts without weekly hours.
 
 ## Public routes
 
 | Request | Response |
 | --- | --- |
-| `GET /` | `accepting`, `first_date`, `last_date`, and `timezone` |
+| `GET /` | `accepting` is `true` so the form can show the date picker, plus `first_date`, `last_date`, and `timezone`. Availability is checked for each date. |
 | `GET /slots?date=YYYY-MM-DD` | `{ "times": ["09:00", "09:30"] }` |
 | `POST /bookings` | Send JSON `{ date, time, name, company, phone, purposes? }`; returns `201` with `{ date, start, end }` only |
 
-Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. The booking endpoints return `403` when closed, `409` when the selected start is outside the current availability, and `429` when the booking attempt limit is reached. The API does not send email or SMS.
+Multiple representatives can book the same 30-minute start time. A booking keeps its own calendar entry and can be canceled individually. Blocks and overlapping bookings at a different start time still prevent booking. Closing today returns `403` for requests to list slots or book an appointment on the current Bangkok date. Later dates follow the weekly schedule and blocks. The booking endpoints return `409` when the selected start is outside the current availability and `429` when the booking attempt limit is reached. The API does not send email or SMS.
 
 The optional `purposes` array accepts `invoice_submission` (วางบิล) and
 `product_presentation` (เสนอสินค้า). Representatives can select either or both.
@@ -35,8 +35,8 @@ change the calendar.
 | `POST /owner/auth/setup` | One-time setup takes `{ username, password }` and the existing owner bearer token. |
 | `POST /owner/auth/login` | `{ username, password }`; issues a seven-day session cookie. |
 | `POST /owner/auth/logout` | Revokes the current session and clears the cookie. |
-| `GET /owner/settings` | Public status plus `weekly_hours` |
-| `PATCH /owner/settings` | `accepting` and/or `weekly_hours`. Each period is `{ weekday, start, end }`; Monday is `1`, Sunday is `7`. Times are `HH:mm`, with `24:00` allowed as an end. Separate periods represent breaks. |
+| `GET /owner/settings` | `accepting` for today in Bangkok, `first_date`, `last_date`, `timezone`, and `weekly_hours`. |
+| `PATCH /owner/settings` | `accepting` for today in Bangkok and/or `weekly_hours`. Each period is `{ weekday, start, end }`; Monday is `1`, Sunday is `7`. Times are `HH:mm`, with `24:00` allowed as an end. Separate periods represent breaks. |
 | `GET /owner/calendar?from=YYYY-MM-DD&until=YYYY-MM-DD` | Active `bookings` with contact details and active `blocks`. `until` is exclusive; at most 93 days. |
 | `POST /owner/bookings/:id/cancel` | Cancels the booking and releases the slot. |
 | `POST /owner/blocks`, `PUT /owner/blocks/:id` | `{ start, end }` as `YYYY-MM-DDTHH:mm`; blocks can span multiple days. Existing bookings are kept. |
@@ -88,3 +88,11 @@ Apply [`005_add_booking_purposes.sql`](../apps/admin-api/sql/boss-appointments/0
 to the dedicated `boss_appointments` database before deploying the API. Deploy
 the public page with the checkboxes after that API is live so the selections
 are saved. Earlier bookings and callers that omit purposes use an empty list.
+
+### Scope the booking switch to today
+
+Apply [`007_scope_accepting_to_today.sql`](../apps/admin-api/sql/boss-appointments/007_scope_accepting_to_today.sql)
+to the dedicated `boss_appointments` database before deploying the API. An existing
+closed switch applies to the Bangkok date when the migration runs. The closure
+expires at midnight in Bangkok. The public website and LINE page use the
+existing date-specific slots endpoint.

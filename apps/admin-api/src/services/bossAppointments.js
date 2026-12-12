@@ -2,7 +2,7 @@
 
 const SLOT_MINUTES = 30;
 const BOOKING_DAYS = 30;
-const CLOSED = "ปิดรับนัดชั่วคราว กรุณากลับมาตรวจสอบอีกครั้ง";
+const CLOSED_TODAY = "วันนี้ปิดรับนัด กรุณาเลือกวันอื่น";
 const UNAVAILABLE = "เวลานี้ไม่ว่างแล้ว กรุณาเลือกเวลาใหม่";
 const DATE_PATTERN = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -72,12 +72,13 @@ function blockRange(body) {
   return [start, end];
 }
 
+const bangkokToday = "(statement_timestamp() AT TIME ZONE 'Asia/Bangkok')::date";
+const acceptingToday = `(accepting OR accepting_set_on <> ${bangkokToday})`;
 const settingsSql = `
-  SELECT accepting, weekly_hours,
-         to_char(bangkok_now, 'YYYY-MM-DD') AS first_date,
-         to_char(bangkok_now::date + $1::integer, 'YYYY-MM-DD') AS last_date
+  SELECT ${acceptingToday} AS accepting, weekly_hours,
+         to_char(${bangkokToday}, 'YYYY-MM-DD') AS first_date,
+         to_char(${bangkokToday} + $1::integer, 'YYYY-MM-DD') AS last_date
   FROM boss_appointments.settings
-  CROSS JOIN (SELECT statement_timestamp() AT TIME ZONE 'Asia/Bangkok' AS bangkok_now) clock
   WHERE singleton
 `;
 
@@ -113,10 +114,10 @@ async function availability(db, date) {
     FROM settings
   `, [BOOKING_DAYS, date]);
   const state = result.rows[0];
-  if (!state.accepting) throw new AppointmentError(403, CLOSED);
   if (date < state.first_date || date > state.last_date) {
     throw new AppointmentError(400, "กรุณาเลือกวันที่ภายใน 30 วันข้างหน้า");
   }
+  if (date === state.first_date && !state.accepting) throw new AppointmentError(403, CLOSED_TODAY);
   return state.times;
 }
 
@@ -163,7 +164,9 @@ function createBossAppointmentsService(db, google = null, line = null) {
     async settings(includeHours = false) {
       const { rows: [state] } = await db.query(settingsSql, [BOOKING_DAYS]);
       const { weekly_hours: hours, ...status } = state;
-      return { ...status, timezone: "Asia/Bangkok", ...(includeHours ? { weekly_hours: hours } : {}) };
+      // Existing public clients use accepting to show the date picker for all dates.
+      if (!includeHours) return { ...status, accepting: true, timezone: "Asia/Bangkok" };
+      return { ...status, weekly_hours: hours, timezone: "Asia/Bangkok" };
     },
 
     async slots(date) {
@@ -247,9 +250,11 @@ function createBossAppointmentsService(db, google = null, line = null) {
       return withCalendarLock(db, async (client) => {
         const { rows: [state] } = await client.query(`
           UPDATE boss_appointments.settings
-          SET accepting = coalesce($1, accepting), weekly_hours = coalesce($2, weekly_hours)
+          SET accepting = coalesce($1, accepting),
+              accepting_set_on = CASE WHEN $1::boolean IS NULL THEN accepting_set_on ELSE ${bangkokToday} END,
+              weekly_hours = coalesce($2, weekly_hours)
           WHERE singleton
-          RETURNING accepting, weekly_hours
+          RETURNING ${acceptingToday} AS accepting, weekly_hours
         `, [accepting ?? null, validatedHours]);
         return state;
       });

@@ -154,7 +154,7 @@ function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
 function showAccepting(value) {
   accepting = value;
   toggle.classList.toggle("closed", !value);
-  toggleLabel.textContent = value ? "สถานะ : เปิดรับนัด" : "สถานะ : ปิดรับนัด";
+  toggleLabel.textContent = value ? "วันนี้เปิดรับนัด" : "วันนี้ปิดรับนัด";
 }
 
 function clearBlockEditor() {
