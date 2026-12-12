@@ -125,6 +125,7 @@ button.ghost:hover { background: #a71e32; border-color: #a71e32; }
 .agenda-day h3 { padding: .4rem .7rem; border-inline-start: 4px solid var(--brand-yellow); border-radius: .3rem; background: var(--tint); font-size: 1rem; }
 .agenda-empty { padding: 1rem; border: 1px dashed var(--border); border-radius: .55rem; text-align: center; }
 #google-calendar-open { display: inline-flex; align-items: center; justify-self: start; min-height: 2.75rem; }
+#google-calendar-view-toggle { justify-self: end; }
 #google-calendar-frame { display: block; width: 100%; height: clamp(29rem, 72vh, 48rem); border: 1px solid var(--border); border-radius: .55rem; background: #fff; }
 
 .period-row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }

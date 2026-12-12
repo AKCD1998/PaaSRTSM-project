@@ -23,7 +23,8 @@ const calendarResults = document.querySelector("#calendar-results");
 const calendarToday = document.querySelector("#calendar-today");
 const calendarMode = document.querySelector("#calendar-mode");
 const agendaListView = document.querySelector("#agenda-list-view");
-const calendarMonthView = document.querySelector("#calendar-month-view");
+const googleCalendarView = document.querySelector("#google-calendar-view");
+const googleCalendarViewToggle = document.querySelector("#google-calendar-view-toggle");
 const googleCalendarFrame = document.querySelector("#google-calendar-frame");
 const googleCalendarNote = document.querySelector("#google-calendar-note");
 const googleSyncStatus = document.querySelector("#google-sync-status");
@@ -44,6 +45,7 @@ let blockId = "";
 let bookingWindow;
 let activeRange;
 let googleCalendarId;
+let googleCalendarMode = "MONTH";
 let calendarEvents = [];
 let busy = false;
 let noticeTimer = 0;
@@ -177,6 +179,7 @@ function showLogin() {
   calendarResults.hidden = true;
   calendar.replaceChildren();
   googleCalendarId = undefined;
+  googleCalendarMode = "MONTH";
   showCalendarView(false);
   showGoogleStatus();
   hours.replaceChildren();
@@ -473,19 +476,27 @@ async function loadCalendar(range = activeRange) {
 
 function showCalendarView(show) {
   agendaListView.hidden = show;
-  calendarMonthView.hidden = !show;
+  googleCalendarView.hidden = !show;
   calendarToday.hidden = show;
   calendarMode.setAttribute("aria-pressed", String(show));
+  googleCalendarViewToggle.hidden = !googleCalendarId;
   googleCalendarFrame.hidden = !googleCalendarId;
   googleCalendarNote.hidden = Boolean(googleCalendarId);
   if (!show || !googleCalendarId) {
     googleCalendarFrame.removeAttribute("src");
     return;
   }
+  updateGoogleCalendarFrame();
+}
+
+function updateGoogleCalendarFrame() {
+  const agenda = googleCalendarMode === "AGENDA";
+  googleCalendarViewToggle.textContent = agenda ? "ดูแบบเดือน" : "ดูแบบลิสต์";
+  googleCalendarFrame.title = agenda ? "วาระนัดหมายใน Google Calendar" : "ปฏิทินนัดหมายรายเดือนใน Google Calendar";
   const url = new URL("https://calendar.google.com/calendar/embed");
   url.search = new URLSearchParams({
-    src: googleCalendarId, mode: "MONTH", hl: "th", ctz: "Asia/Bangkok",
-    showTitle: "0", showNav: "1", showDate: "1",
+    src: googleCalendarId, mode: googleCalendarMode, hl: "th", ctz: "Asia/Bangkok",
+    showTitle: "0", showNav: agenda ? "0" : "1", showDate: agenda ? "0" : "1",
     showPrint: "0", showTabs: "0", showCalendars: "0", showTz: "0",
   });
   googleCalendarFrame.src = url.href;
@@ -580,7 +591,7 @@ calendarToday.addEventListener("click", () => run(() => {
   return loadCalendar(activeRange.preset === "today" ? bookingWindow : { from, through: from, preset: "today" });
 }));
 calendarMode.addEventListener("click", () => {
-  if (calendarMonthView.hidden) {
+  if (googleCalendarView.hidden) {
     showCalendarView(true);
   } else {
     run(async () => {
@@ -588,6 +599,10 @@ calendarMode.addEventListener("click", () => {
       showCalendarView(false);
     });
   }
+});
+googleCalendarViewToggle.addEventListener("click", () => {
+  googleCalendarMode = googleCalendarMode === "MONTH" ? "AGENDA" : "MONTH";
+  updateGoogleCalendarFrame();
 });
 calendarSearch.addEventListener("input", () => renderCalendar(true));
 new ResizeObserver(sizeCalendarScroll).observe(calendar);

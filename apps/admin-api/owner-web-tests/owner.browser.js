@@ -162,17 +162,21 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 });
 
-test("calendar mode fills the panel with Google Calendar's month view and restores the searched list", async ({ page, context }, testInfo) => {
+test("Google Calendar switches between month and agenda and restores the searched owner list", async ({ page, context }, testInfo) => {
   if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
   await context.route(url => url.origin === "https://calendar.google.com" && url.pathname === "/calendar/embed",
-    route => route.fulfill({ contentType: "text/html", body: "<h1>Embedded calendar fixture</h1>" }));
+    route => {
+      const agenda = new URL(route.request().url()).searchParams.get("mode") === "AGENDA";
+      const heading = agenda ? "Embedded agenda fixture" : "Embedded calendar fixture";
+      return route.fulfill({ contentType: "text/html", body: `<h1>${heading}</h1>` });
+    });
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);
   const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
   const mode = agenda.getByRole("button", { name: "ปฏิทิน", exact: true });
   const search = agenda.getByRole("searchbox", { name: "ค้นหารายการนัด" });
   const frame = page.locator("#google-calendar-frame");
-  const month = page.locator("#calendar-month-view");
+  const googleView = page.locator("#google-calendar-view");
   await expect(mode).toHaveCSS("background-color", "rgb(252, 255, 89)");
   await expect(mode).toHaveCSS("color", "rgb(17, 17, 17)");
   await expect(frame).not.toHaveAttribute("src");
@@ -181,19 +185,30 @@ test("calendar mode fills the panel with Google Calendar's month view and restor
   await expect(mode).toHaveAttribute("aria-pressed", "true");
   await expect(search).toBeHidden();
   await expect(agenda.getByRole("button", { name: "วันนี้", exact: true })).toBeHidden();
-  await expect(month).toBeVisible();
-  await expect(month.getByRole("article")).toHaveCount(0);
-  expect((await frame.boundingBox()).width).toBeCloseTo((await month.boundingBox()).width, 0);
+  await expect(googleView).toBeVisible();
+  await expect(googleView.getByRole("article")).toHaveCount(0);
+  expect((await frame.boundingBox()).width).toBeCloseTo((await googleView.boundingBox()).width, 0);
   const embed = new URL(await frame.getAttribute("src"));
   expect(embed.origin + embed.pathname).toBe("https://calendar.google.com/calendar/embed");
   expect(embed.searchParams.get("src")).toBe("appointment-fixture@group.calendar.google.com");
   expect(embed.searchParams.get("mode")).toBe("MONTH");
   expect(embed.searchParams.get("showNav")).toBe("1");
   expect(embed.searchParams.has("dates")).toBe(false);
-  await expect(month.getByRole("link", { name: "เปิดใน Google Calendar" }))
+  await expect(googleView.getByRole("link", { name: "เปิดใน Google Calendar" }))
     .toHaveAttribute("href", "https://calendar.google.com/calendar/r/month");
   await frame.scrollIntoViewIfNeeded();
   await expect(frame.contentFrame().getByRole("heading", { name: "Embedded calendar fixture" })).toBeVisible();
+
+  await googleView.getByRole("button", { name: "ดูแบบลิสต์", exact: true }).click();
+  const agendaEmbed = new URL(await frame.getAttribute("src"));
+  expect(agendaEmbed.searchParams.get("mode")).toBe("AGENDA");
+  expect(agendaEmbed.searchParams.get("src")).toBe(embed.searchParams.get("src"));
+  await expect(frame.contentFrame().getByRole("heading", { name: "Embedded agenda fixture" })).toBeVisible();
+  await expect(search).toBeHidden();
+  await googleView.getByRole("button", { name: "ดูแบบเดือน", exact: true }).click();
+  await expect(frame).toHaveAttribute("src", embed.href);
+  await expect(frame.contentFrame().getByRole("heading", { name: "Embedded calendar fixture" })).toBeVisible();
+
   await mode.click();
   await expect(mode).toHaveAttribute("aria-pressed", "false");
   await expect(frame).not.toHaveAttribute("src");

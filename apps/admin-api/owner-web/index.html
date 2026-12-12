@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=13">
-  <script defer src="./owner.js?v=14"></script>
+  <link rel="stylesheet" href="./owner.css?v=14">
+  <script defer src="./owner.js?v=15"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -75,7 +75,7 @@
           <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
           <div class="row agenda-actions">
             <button id="calendar-today" type="button" class="secondary" aria-pressed="false">วันนี้</button>
-            <button id="calendar-mode" type="button" aria-pressed="false" aria-controls="calendar-month-view">ปฏิทิน</button>
+            <button id="calendar-mode" type="button" aria-pressed="false" aria-controls="google-calendar-view">ปฏิทิน</button>
           </div>
         </div>
         <div id="agenda-list-view" class="agenda-view">
@@ -96,7 +96,8 @@
             <div id="calendar" class="agenda-days"></div>
           </div>
         </div>
-        <div id="calendar-month-view" class="agenda-view" hidden>
+        <div id="google-calendar-view" class="agenda-view" hidden>
+          <button id="google-calendar-view-toggle" type="button" class="secondary" aria-controls="google-calendar-frame" hidden>ดูแบบลิสต์</button>
           <iframe id="google-calendar-frame" title="ปฏิทินนัดหมายรายเดือนใน Google Calendar" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
           <p id="google-calendar-note" class="muted" hidden>ยังไม่มีปฏิทิน Google ที่เชื่อมกับหน้านี้</p>
           <a id="google-calendar-open" href="https://calendar.google.com/calendar/r/month" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
