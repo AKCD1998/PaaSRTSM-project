@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=19">
-  <script defer src="./owner.js?v=20"></script>
+  <link rel="stylesheet" href="./owner.css?v=20">
+  <script defer src="./owner.js?v=21"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -75,6 +75,7 @@
           <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
           <div class="row agenda-actions">
             <button id="calendar-today" type="button" aria-pressed="false">วันนี้</button>
+            <button id="month-today" type="button" hidden>วันนี้</button>
             <button id="calendar-mode" type="button" aria-controls="calendar-month-view agenda-list-view">ปฏิทิน</button>
           </div>
         </div>
@@ -100,13 +101,36 @@
           </section>
         </div>
         <div id="calendar-month-view" class="agenda-view" hidden>
-          <div class="month-toolbar">
-            <div class="row month-nav" role="group" aria-label="เปลี่ยนเดือน">
-              <button id="month-prev" class="secondary" type="button" aria-label="เดือนก่อนหน้า">‹</button>
-              <h3 id="calendar-month-title" aria-live="polite"></h3>
-              <button id="month-next" class="secondary" type="button" aria-label="เดือนถัดไป">›</button>
+          <div class="row month-nav" role="group" aria-label="เปลี่ยนเดือน">
+            <button id="month-prev" class="secondary" type="button" aria-label="เดือนก่อนหน้า">‹</button>
+            <div id="month-picker" class="month-picker">
+              <button id="month-picker-toggle" class="month-picker-toggle secondary" type="button" aria-expanded="false" aria-controls="month-picker-form">
+                <span id="calendar-month-title" aria-live="polite"></span>
+              </button>
+              <form id="month-picker-form" class="month-picker-form" hidden>
+                <label>เดือน
+                  <select name="month">
+                    <option value="01">มกราคม</option>
+                    <option value="02">กุมภาพันธ์</option>
+                    <option value="03">มีนาคม</option>
+                    <option value="04">เมษายน</option>
+                    <option value="05">พฤษภาคม</option>
+                    <option value="06">มิถุนายน</option>
+                    <option value="07">กรกฎาคม</option>
+                    <option value="08">สิงหาคม</option>
+                    <option value="09">กันยายน</option>
+                    <option value="10">ตุลาคม</option>
+                    <option value="11">พฤศจิกายน</option>
+                    <option value="12">ธันวาคม</option>
+                  </select>
+                </label>
+                <label>ปี พ.ศ.
+                  <input name="year" type="number" inputmode="numeric" min="1544" max="10541" required>
+                </label>
+                <button type="submit">ไปยังเดือน</button>
+              </form>
             </div>
-            <button id="month-today" type="button">วันนี้</button>
+            <button id="month-next" class="secondary" type="button" aria-label="เดือนถัดไป">›</button>
           </div>
           <table class="month-grid" aria-labelledby="calendar-month-title">
             <thead>

@@ -27,7 +27,11 @@ const calendarMode = document.querySelector("#calendar-mode");
 const agendaListView = document.querySelector("#agenda-list-view");
 const agendaGoogleLink = document.querySelector(".agenda-google-link");
 const calendarMonthView = document.querySelector("#calendar-month-view");
+const monthToday = document.querySelector("#month-today");
 const monthTitle = document.querySelector("#calendar-month-title");
+const monthPicker = document.querySelector("#month-picker");
+const monthPickerToggle = document.querySelector("#month-picker-toggle");
+const monthPickerForm = document.querySelector("#month-picker-form");
 const monthDays = document.querySelector("#calendar-month-days");
 const monthDayTitle = document.querySelector("#month-day-title");
 const monthDayEvents = document.querySelector("#month-day-events");
@@ -166,6 +170,7 @@ function showOwnerPage(scroll = false) {
   settingsPage.hidden = !showSettings;
   agendaPage.hidden = showSettings;
   ownerSummary.hidden = showSettings;
+  if (showSettings) closeMonthPicker();
   if (showSettings) settingsLink.setAttribute("aria-current", "page");
   else settingsLink.removeAttribute("aria-current");
   if (scroll && changed) window.scrollTo(0, 0);
@@ -533,6 +538,8 @@ function showCalendarView(show) {
   agendaListView.hidden = show;
   calendarMonthView.hidden = !show;
   calendarToday.hidden = show;
+  monthToday.hidden = !show;
+  if (!show) closeMonthPicker();
   calendarMode.textContent = show ? "ดูแบบลิสต์" : "ปฏิทิน";
 }
 
@@ -615,6 +622,7 @@ async function loadMonth(month, selected = selectedMonthDay) {
     rows.append(row);
   }
   displayedMonth = month;
+  closeMonthPicker();
   monthEventsByDay = byDay;
   monthTitle.textContent = thaiMonth.format(bangkokDate(month));
   monthDays.replaceChildren(rows);
@@ -756,11 +764,44 @@ calendarMode.addEventListener("click", () => run(async () => {
 }));
 document.querySelector("#month-prev").addEventListener("click", () => run(() => loadMonth(shiftMonth(displayedMonth, -1), null)));
 document.querySelector("#month-next").addEventListener("click", () => run(() => loadMonth(shiftMonth(displayedMonth, 1), null)));
-document.querySelector("#month-today").addEventListener("click", () => run(() => {
+monthToday.addEventListener("click", () => run(() => {
   const today = bookingWindow.from;
   if (monthEventsByDay.has(today) && today.startsWith(displayedMonth.slice(0, 7))) selectMonthDay(today);
   else return loadMonth(`${today.slice(0, 7)}-01`, today);
 }));
+function closeMonthPicker() {
+  monthPickerForm.hidden = true;
+  monthPickerToggle.setAttribute("aria-expanded", "false");
+}
+
+monthPickerToggle.addEventListener("click", () => {
+  if (!monthPickerForm.hidden) {
+    closeMonthPicker();
+    return;
+  }
+  const [year, month] = displayedMonth.split("-");
+  monthPickerForm.elements.month.value = month;
+  monthPickerForm.elements.year.value = Number(year) + 543;
+  monthPickerForm.hidden = false;
+  monthPickerToggle.setAttribute("aria-expanded", "true");
+});
+monthPicker.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || monthPickerForm.hidden) return;
+  event.preventDefault();
+  closeMonthPicker();
+  monthPickerToggle.focus();
+});
+document.addEventListener("pointerdown", event => {
+  if (!monthPickerForm.hidden && !monthPicker.contains(event.target)) closeMonthPicker();
+});
+monthPickerForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const year = monthPickerForm.elements.year.valueAsNumber - 543;
+  const month = `${year}-${monthPickerForm.elements.month.value}-01`;
+  closeMonthPicker();
+  if (month !== displayedMonth) await run(() => loadMonth(month, null));
+  monthPickerToggle.focus();
+});
 calendarSearch.addEventListener("input", () => renderCalendar(true));
 new ResizeObserver(sizeCalendarScroll).observe(calendar);
 window.addEventListener("hashchange", () => showOwnerPage(true));
