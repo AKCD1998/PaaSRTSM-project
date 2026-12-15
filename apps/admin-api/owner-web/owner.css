@@ -127,6 +127,35 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 }
 
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; }
+#today-link { justify-self: start; }
+.today-slot {
+  display: grid;
+  gap: .65rem;
+  padding: clamp(.75rem, 3vw, 1rem);
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: #f4f5ff;
+}
+.today-slot.next { border-color: var(--primary); }
+.today-slot h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .7rem; font-size: 1rem; }
+.today-slot h3 small { color: var(--muted); font-size: .8rem; }
+.today-slot.next h3 { color: var(--primary); }
+.today-booking {
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+  padding: .75rem;
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.today-booking:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
+.today-booking h4 { margin: 0; }
+.today-booking .row { justify-content: space-between; }
+.today-booking summary { min-height: 2.75rem; line-height: 2.75rem; color: var(--primary); cursor: pointer; }
+.today-purposes { display: flex; flex-wrap: wrap; gap: .35rem; }
+.today-purposes span { padding: .15rem .55rem; color: #211294; background: #eef0ff; border-radius: .35rem; font-size: .86rem; }
 .agenda-actions { flex-wrap: nowrap; }
 .agenda-actions button { white-space: nowrap; }
 #calendar-today[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #fff; }

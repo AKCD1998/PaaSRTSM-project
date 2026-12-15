@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=23">
-  <script defer src="./owner.js?v=24"></script>
+  <link rel="stylesheet" href="./owner.css?v=25">
+  <script defer src="./owner.js?v=26"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -71,6 +71,17 @@
       </section>
     </div>
     <div id="manage" hidden>
+      <section id="owner-today" class="panel" aria-labelledby="today-title" hidden>
+        <div class="section-head">
+          <div>
+            <h2 id="today-title">นัดวันนี้</h2>
+            <p id="today-date" class="muted"></p>
+          </div>
+          <a href="#appointments">จัดการนัดหมาย</a>
+        </div>
+        <p id="today-results" class="muted" role="status" hidden></p>
+        <div id="today-agenda" class="stack"></div>
+      </section>
       <section id="owner-agenda" class="panel" aria-labelledby="calendar-title">
         <div class="section-head">
           <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
@@ -80,6 +91,7 @@
             <button id="calendar-mode" type="button" aria-controls="calendar-month-view agenda-list-view">ปฏิทิน</button>
           </div>
         </div>
+        <a id="today-link" href="#today">นัดวันนี้ของหัวหน้า</a>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
         <div id="agenda-list-view" class="agenda-view">
           <form id="calendar-form" class="calendar-filter" novalidate>

@@ -292,10 +292,10 @@ function createBossAppointmentsService(db, google = null, line = null) {
               INSERT INTO boss_appointments.line_bookings (booking_id, user_id, request_id)
               VALUES ($1, $2, coalesce($3::uuid, gen_random_uuid()))
             `, [id, lineBooking.userId, isBatch ? null : lineBooking.requestId]);
-            await line.enqueue(client, id, lineBooking.userId, "confirmed", {
-              ...receipt, name: visitor, company: visitorCompany, purposes,
-            });
           }
+          if (line) await line.enqueue(client, id, lineBooking?.userId, "confirmed", {
+            ...receipt, name: visitor, company: visitorCompany, purposes,
+          });
         }
         if (isBatch) {
           bookings.sort((first, second) => first.start.localeCompare(second.start));
@@ -413,7 +413,7 @@ function createBossAppointmentsService(db, google = null, line = null) {
         if (result.rowCount && line) {
           const { rows: [booking] } = await client.query(`
             SELECT ${receiptColumns}, l.user_id, b.visitor_name AS name, b.company, b.purposes
-            FROM boss_appointments.bookings b JOIN boss_appointments.line_bookings l ON b.id = l.booking_id
+            FROM boss_appointments.bookings b LEFT JOIN boss_appointments.line_bookings l ON b.id = l.booking_id
             WHERE b.id = $1
           `, [id]);
           if (booking) await line.enqueue(client, id, booking.user_id, "canceled", booking);

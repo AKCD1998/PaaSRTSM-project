@@ -1,6 +1,7 @@
 "use strict";
 
 const appointmentsUrl = "https://liff.line.me/2013130047-HyBtPDi5/?view=appointments";
+const ownerPage = "https://paasrtsm-project.onrender.com/boss-appointments/owner/";
 const wordmarkUrl = "https://sc-boss-appointments.onrender.com/assets/scappo-wordmark-v1.png";
 const blue = "#2511CB";
 const ink = "#182035";
@@ -12,16 +13,23 @@ function lineText(text, size, color, weight = "regular") {
   return { type: "text", text, size, color, weight, wrap: true };
 }
 
-function appointmentMessage(kind, { date, start, end }, purpose) {
+function appointmentMessage(kind, { date, start, end, name, company, booking_id: bookingId }, purpose, internal = false) {
   const canceled = kind === "canceled";
-  const status = canceled ? "ยกเลิกนัดแล้ว" : "ยืนยันนัดหมายแล้ว";
+  const status = canceled ? "ยกเลิกนัดแล้ว" : internal ? "มีนัดใหม่" : "ยืนยันนัดหมายแล้ว";
   const day = thaiDay.format(new Date(`${date}T12:00:00+07:00`));
   const time = `${start}–${end} น.`;
   const header = canceled ? "#A31936" : blue;
+  const subject = internal ? `${name} · ${company}` : "นัดพบคุณทรงพล";
+  const action = internal ? {
+    type: "uri", label: canceled ? "ดูตารางนัด" : "ดูนัดนี้",
+    uri: `${ownerPage}#today?${new URLSearchParams({ date, ...(!canceled && { booking: bookingId }) })}`,
+  } : {
+    type: "uri", label: "นัดหมายของฉัน", uri: canceled ? appointmentsUrl + "&filter=history" : appointmentsUrl,
+  };
 
   return {
     type: "flex",
-    altText: `${status} · พบคุณทรงพล · ${day} ${time} (เวลาไทย)`,
+    altText: `${status} · ${internal ? "" : "พบคุณทรงพล · "}${day} ${time} (เวลาไทย)`,
     contents: {
       type: "bubble",
       size: "mega",
@@ -42,7 +50,7 @@ function appointmentMessage(kind, { date, start, end }, purpose) {
         contents: [
           {
             type: "box", layout: "vertical", spacing: "xs",
-            contents: [lineText("นัดพบคุณทรงพล", "lg", ink, "bold"), lineText("สำนักงาน เอสซี กรุ๊ป", "sm", muted)],
+            contents: [lineText(subject, "lg", ink, "bold"), lineText("สำนักงาน เอสซี กรุ๊ป", "sm", muted)],
           },
           { type: "separator", color: "#E5E8F4" },
           {
@@ -50,18 +58,18 @@ function appointmentMessage(kind, { date, start, end }, purpose) {
             contents: [lineText(day, "sm", ink, "bold"), lineText(`${time} (เวลาไทย)`, "lg", blue, "bold")],
           },
           ...(purpose ? [lineText(purpose, "sm", muted)] : []),
-          ...(!canceled ? [lineText("หากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE", "xs", muted)] : []),
+          ...(!canceled && !internal ? [lineText("หากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE", "xs", muted)] : []),
         ],
       },
       footer: {
         type: "box", layout: "vertical", paddingAll: "20px", paddingTop: "0px",
         contents: [{
           type: "button", style: "primary", color: blue, height: "sm",
-          action: { type: "uri", label: "นัดหมายของฉัน", uri: canceled ? appointmentsUrl + "&filter=history" : appointmentsUrl },
+          action,
         }],
       },
     },
   };
 }
 
-module.exports = { appointmentMessage };
+module.exports = { appointmentMessage, ownerPage };
