@@ -109,7 +109,11 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
     let state = "failed";
     if (!job.expired) {
       try {
-        const message = appointmentMessage(job.kind, job, purposeText(job.purposes), !job.representative);
+        const purpose = purposeText(job.purposes);
+        const messages = [appointmentMessage(job.kind, job, purpose, !job.representative)];
+        if (job.kind === "confirmed" && job.representative && config.adminIds.includes(job.recipient)) {
+          messages.push(appointmentMessage(job.kind, job, purpose, true));
+        }
         const response = await fetchImpl("https://api.line.me/v2/bot/message/push", {
           method: "POST",
           headers: {
@@ -117,7 +121,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
             "Content-Type": "application/json",
             "X-Line-Retry-Key": job.id,
           },
-          body: JSON.stringify({ to: job.recipient, messages: [message] }),
+          body: JSON.stringify({ to: job.recipient, messages }),
           signal: AbortSignal.timeout(8000),
           redirect: "error",
         });

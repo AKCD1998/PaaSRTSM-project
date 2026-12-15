@@ -537,7 +537,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
         BOSS_APPOINTMENTS_LINE_ENABLED: "true",
         BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID: loginChannel,
         BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN: "fixture-access-token",
-        BOSS_APPOINTMENTS_LINE_ADMIN_IDS: head,
+        BOSS_APPOINTMENTS_LINE_ADMIN_IDS: `${head},${booker}`,
         BOSS_APPOINTMENTS_GOOGLE_ENABLED: "true",
         BOSS_APPOINTMENTS_GOOGLE_CLIENT_ID: "fixture-client",
         BOSS_APPOINTMENTS_GOOGLE_CLIENT_SECRET: "fixture-secret",
@@ -613,7 +613,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await worker.workOnce();
     await worker.workOnce();
     assert.deepEqual(outgoing.map(message => message.to).sort(), [booker, head]);
-    const [confirmation] = outgoing.find(message => message.to === booker).messages;
+    const [confirmation, staffCopy] = outgoing.find(message => message.to === booker).messages;
     assert.equal(confirmation.type, "flex");
     assert.match(confirmation.altText, /ยืนยันนัดหมายแล้ว.*12:00–12:30/);
     assert.equal(confirmation.contents.styles.header.backgroundColor, "#2511CB");
@@ -627,6 +627,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     });
     assert.match(JSON.stringify(confirmation.contents.body), /วางบิล.*เสนอสินค้า/);
     const [notice] = outgoing.find(message => message.to === head).messages;
+    assert.deepEqual(staffCopy, notice);
     assert.equal(notice.type, "flex");
     assert.match(notice.altText, /^มีนัดใหม่.*12:00–12:30/);
     assert.match(JSON.stringify(notice.contents.body), /บริษัททดสอบ.*วางบิล.*เสนอสินค้า/);
@@ -760,8 +761,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     const { rows: [webNotice] } = await db.query(`
       SELECT o.id, o.booking_id, o.recipient
       FROM boss_appointments.line_outbox o JOIN boss_appointments.bookings b ON b.id = o.booking_id
-      WHERE b.visitor_name = $1
-    `, [webBooking.name]);
+      WHERE b.visitor_name = $1 AND o.recipient = $2
+    `, [webBooking.name, head]);
     assert.equal(webNotice.recipient, head);
     await db.query("UPDATE boss_appointments.line_outbox SET next_attempt_at = '-infinity' WHERE id = $1", [webNotice.id]);
     await worker.workOnce();
