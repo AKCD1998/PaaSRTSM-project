@@ -169,15 +169,32 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(403);
   assert.deepEqual((await slots().expect(200)).body.times, []);
   const weekly_hours = [{ weekday, start: "09:00", end: "11:00" }];
-  await owner("patch", "/settings").send({ weekly_hours, accepting: true }).expect(200);
+  const enabledWithoutSchedule = await owner("patch", "/settings").send({ weekly_hours, accepting: true }).expect(200);
+  assert.equal(enabledWithoutSchedule.body.today_availability, "no_schedule");
   await db.query(migration);
   const saved = (await owner("get", "/settings").expect(200)).body;
   assert.equal(saved.accepting, true);
+  assert.equal(saved.today_availability, "no_schedule");
   assert.deepEqual(saved.weekly_hours, weekly_hours);
+  assert.deepEqual((await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200)).body.times, []);
   const available = (await slots().expect(200)).body;
   assert.deepEqual(available, { times: ["09:00", "09:30", "10:00", "10:30"] });
+
+  const todayHours = { weekday: new Date(today).getUTCDay() || 7, start: "00:00", end: "24:00" };
+  const enabledToday = await owner("patch", "/settings").send({ weekly_hours: [todayHours, ...weekly_hours] }).expect(200);
+  const bookableToday = (await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200)).body.times;
+  assert.equal(enabledToday.body.today_availability, bookableToday.length ? "open" : "no_slots");
+  const wholeDayBlock = await owner("post", "/blocks").send({
+    start: `${todayBooking.date}T00:00`, end: `${date}T00:00`,
+  }).expect(201);
+  assert.equal((await owner("get", "/settings").expect(200)).body.today_availability, "no_slots");
+  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200, { times: [] });
+  await owner("delete", `/blocks/${wholeDayBlock.body.id}`).expect(204);
+  const closedToday = await owner("patch", "/settings").send({ accepting: false }).expect(200);
+  assert.equal(closedToday.body.today_availability, "closed");
+
   await api.get(`${base}/slots`).query({ date: "2026-02-30" }).expect(400);
-  await owner("patch", "/settings").send({ accepting: false }).expect(200);
+  await owner("patch", "/settings").send({ weekly_hours }).expect(200);
   await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(403);
   assert.deepEqual((await slots().expect(200)).body, available);
   const nextWeek = new Date(today + 8 * 86_400_000).toISOString().slice(0, 10);

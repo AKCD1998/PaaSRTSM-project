@@ -118,6 +118,7 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 #share-status:empty { display: none; }
 .status-toggle { display: inline-flex; align-items: center; gap: .5rem; background: #0f7a3a; border-color: #0f7a3a; }
 .status-toggle.closed { background: #c2263c; border-color: #c2263c; }
+.status-toggle.unavailable { color: #343c5e; background: #eef0f9; border-color: #a6acc9; }
 .status-icon { width: 1.15em; height: 1.15em; flex: none; }
 .status-toggle.spinning .status-icon { animation: status-spin .6s ease-in-out; }
 @keyframes status-spin { to { transform: rotate(360deg); } }

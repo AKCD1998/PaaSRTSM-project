@@ -41,6 +41,7 @@ const blockTitle = document.querySelector("#block-title");
 const stopEdit = document.querySelector("#stop-edit");
 const toggle = document.querySelector("#toggle");
 const toggleLabel = document.querySelector("#toggle-label");
+const statusHelp = document.querySelector("#status-help");
 const shareStatus = document.querySelector("#share-status");
 const bookingUrl = document.querySelector("#booking-link").href;
 const purposeLabels = new Map([
@@ -49,6 +50,7 @@ const purposeLabels = new Map([
 ]);
 
 let accepting = false;
+let todayAvailability;
 let blockId = "";
 let bookingWindow;
 let activeRange;
@@ -151,10 +153,22 @@ function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
   hours.append(row);
 }
 
-function showAccepting(value) {
-  accepting = value;
-  toggle.classList.toggle("closed", !value);
-  toggleLabel.textContent = value ? "วันนี้เปิดรับนัด" : "วันนี้ปิดรับนัด";
+const availabilityLabels = {
+  open: "วันนี้เปิดรับนัด",
+  closed: "วันนี้ปิดรับนัด",
+  no_schedule: "วันนี้ไม่มีตารางรับนัด",
+  no_slots: "วันนี้ไม่มีเวลาว่าง",
+};
+
+function showAccepting(settings) {
+  accepting = settings.accepting;
+  todayAvailability = settings.today_availability;
+  toggle.classList.toggle("closed", todayAvailability === "closed");
+  toggle.classList.toggle("unavailable", todayAvailability !== "open" && todayAvailability !== "closed");
+  toggleLabel.textContent = availabilityLabels[todayAvailability] ?? "ตรวจสอบเวลารับนัดวันนี้";
+  statusHelp.hidden = todayAvailability !== "no_schedule";
+  if (statusHelp.hidden) toggle.removeAttribute("aria-describedby");
+  else toggle.setAttribute("aria-describedby", statusHelp.id);
 }
 
 function clearBlockEditor() {
@@ -635,13 +649,17 @@ async function loadMonth(month, selected = selectedMonthDay) {
   selectMonthDay(selected && byDay.has(selected) ? selected : today >= month && today < nextMonth ? today : month);
 }
 
-function refreshCalendar() {
-  return calendarMonthView.hidden ? loadCalendar() : loadMonth(displayedMonth);
+async function refreshCalendar() {
+  const [settings] = await Promise.all([
+    owner("/settings"),
+    calendarMonthView.hidden ? loadCalendar() : loadMonth(displayedMonth),
+  ]);
+  showAccepting(settings);
 }
 
 async function loadOwner() {
   const settings = await owner("/settings");
-  showAccepting(settings.accepting);
+  showAccepting(settings);
   hours.replaceChildren();
   settings.weekly_hours.forEach(addPeriod);
   bookingWindow = { from: settings.first_date, through: settings.last_date };
@@ -682,12 +700,16 @@ logout.addEventListener("click", () => run(async () => {
 document.querySelector("#add-hour").addEventListener("click", () => addPeriod());
 stopEdit.addEventListener("click", clearBlockEditor);
 toggle.addEventListener("click", () => {
+  if (todayAvailability === "no_schedule") {
+    settingsLink.click();
+    return;
+  }
   toggle.classList.remove("spinning");
   void toggle.offsetWidth;
   toggle.classList.add("spinning");
   run(async () => {
     const updated = await owner("/settings", { method: "PATCH", body: { accepting: !accepting } });
-    showAccepting(updated.accepting);
+    showAccepting(updated);
   }, "บันทึกสถานะแล้ว");
 });
 toggle.addEventListener("animationend", () => toggle.classList.remove("spinning"));
@@ -700,7 +722,8 @@ document.querySelector("#hours-form").addEventListener("submit", (event) => {
     end: row.querySelector('[name="end"]').value,
   }));
   run(async () => {
-    await owner("/settings", { method: "PATCH", body: { weekly_hours } });
+    const updated = await owner("/settings", { method: "PATCH", body: { weekly_hours } });
+    showAccepting(updated);
   }, "บันทึกเวลารับนัดแล้ว");
 });
 

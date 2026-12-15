@@ -93,6 +93,26 @@ test("saving shows the action overlay and settles on a check mark", async ({ pag
   await expect(overlay).toHaveClass(/done/);
   await expect(overlay.locator(".overlay-text")).toHaveText("บันทึกสถานะแล้ว");
   await expect(overlay).toBeHidden({ timeout: 6000 });
+  await expect(page.locator("#toggle")).toHaveText("วันนี้ปิดรับนัด");
+});
+
+test("an unscheduled day shows its actual status and opens the hours editor", async ({ page }) => {
+  let settingsWrites = 0;
+  await page.route("**/api/boss-appointments/owner/settings", async route => {
+    if (route.request().method() === "PATCH") settingsWrites += 1;
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const settings = await response.json();
+    return route.fulfill({ json: { ...settings, accepting: true, today_availability: "no_schedule" } });
+  });
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+  const status = page.getByRole("button", { name: "วันนี้ไม่มีตารางรับนัด" });
+  await expect(status).toHaveClass(/unavailable/);
+  await expect(page.getByText("กดเพื่อไปตั้งเวลารับนัด")).toBeVisible();
+  await status.click();
+  await expect(page.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" })).toBeVisible();
+  expect(settingsWrites).toBe(0);
 });
 
 test("the copy button provides a link only when clipboard access is unavailable", async ({ page }) => {

@@ -73,6 +73,7 @@ async function handleApi(req, res, pathname) {
   if (route === "GET /settings" || route === "PATCH /settings") {
     return json(res, 200, {
       accepting: session.accepting,
+      today_availability: session.accepting ? "open" : "closed",
       first_date: "2026-12-07",
       last_date: "2027-01-06",
       weekly_hours: [{ weekday: 1, start: "09:00", end: "17:00" }],
