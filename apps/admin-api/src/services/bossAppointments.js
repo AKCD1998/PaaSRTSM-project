@@ -86,19 +86,20 @@ const settingsSql = `
   WHERE singleton
 `;
 
-async function availability(db, date) {
-  const result = await db.query(`
-    WITH settings AS (${settingsSql})
-    SELECT settings.accepting, settings.first_date, settings.last_date,
+async function readAvailability(db, date = null) {
+  const { rows: [state] } = await db.query(`
+    WITH settings AS (${settingsSql}),
+         booking_day AS (SELECT coalesce($2::date, ${bangkokToday}) AS day)
+    SELECT settings.*, extract(isodow FROM booking_day.day)::integer AS weekday,
            ARRAY(
              SELECT to_char(slot.start, 'HH24:MI')
              FROM jsonb_to_recordset(settings.weekly_hours) AS period(weekday int, start time, "end" time)
              CROSS JOIN LATERAL generate_series(
-               $2::date + period.start,
-               $2::date + period."end" - interval '30 minutes',
+               booking_day.day + period.start,
+               booking_day.day + period."end" - interval '30 minutes',
                interval '30 minutes'
              ) AS slot(start)
-             WHERE period.weekday = extract(isodow FROM $2::date)
+             WHERE period.weekday = extract(isodow FROM booking_day.day)
                AND slot.start > statement_timestamp() AT TIME ZONE 'Asia/Bangkok'
                AND NOT EXISTS (
                  SELECT 1 FROM boss_appointments.blocks AS block
@@ -115,14 +116,27 @@ async function availability(db, date) {
                )
              ORDER BY slot.start
            ) AS times
-    FROM settings
+    FROM settings CROSS JOIN booking_day
   `, [BOOKING_DAYS, date]);
-  const state = result.rows[0];
+  return state;
+}
+
+async function availability(db, date) {
+  const state = await readAvailability(db, date);
   if (date < state.first_date || date > state.last_date) {
     throw new AppointmentError(400, "กรุณาเลือกวันที่ภายใน 30 วันข้างหน้า");
   }
   if (date === state.first_date && !state.accepting) throw new AppointmentError(403, CLOSED_TODAY);
   return state.times;
+}
+
+async function ownerSettings(db) {
+  const { weekday, times, ...settings } = await readAvailability(db);
+  let todayAvailability = "open";
+  if (!settings.weekly_hours.some(period => period.weekday === weekday)) todayAvailability = "no_schedule";
+  else if (!settings.accepting) todayAvailability = "closed";
+  else if (!times.length) todayAvailability = "no_slots";
+  return { ...settings, timezone: "Asia/Bangkok", today_availability: todayAvailability };
 }
 
 async function withCalendarLock(db, update) {
@@ -187,11 +201,11 @@ async function findBatchReceipt(client, requestId, fingerprint, date, lineBookin
 function createBossAppointmentsService(db, google = null, line = null) {
   return {
     async settings(includeHours = false) {
+      if (includeHours) return ownerSettings(db);
       const { rows: [state] } = await db.query(settingsSql, [BOOKING_DAYS]);
-      const { weekly_hours: hours, ...status } = state;
+      const { weekly_hours: _hours, ...status } = state;
       // Existing public clients use accepting to show the date picker for all dates.
-      if (!includeHours) return { ...status, accepting: true, timezone: "Asia/Bangkok" };
-      return { ...status, weekly_hours: hours, timezone: "Asia/Bangkok" };
+      return { ...status, accepting: true, timezone: "Asia/Bangkok" };
     },
 
     async slots(date) {
@@ -355,15 +369,14 @@ function createBossAppointmentsService(db, google = null, line = null) {
       }
       const validatedHours = hours === undefined ? null : JSON.stringify(weeklyHours(hours));
       return withCalendarLock(db, async (client) => {
-        const { rows: [state] } = await client.query(`
+        await client.query(`
           UPDATE boss_appointments.settings
           SET accepting = coalesce($1, accepting),
               accepting_set_on = CASE WHEN $1::boolean IS NULL THEN accepting_set_on ELSE ${bangkokToday} END,
               weekly_hours = coalesce($2, weekly_hours)
           WHERE singleton
-          RETURNING ${acceptingToday} AS accepting, weekly_hours
         `, [accepting ?? null, validatedHours]);
-        return state;
+        return ownerSettings(client);
       });
     },
 
