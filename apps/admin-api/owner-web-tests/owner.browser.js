@@ -96,6 +96,53 @@ test("saving shows the action overlay and settles on a check mark", async ({ pag
   await expect(page.locator("#toggle")).toHaveText("วันนี้ปิดรับนัด");
 });
 
+test("staff links open an authenticated day agenda grouped by appointment time", async ({ page }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  await page.clock.setFixedTime(new Date("2026-12-07T12:00:00+07:00"));
+  const id = "11111111-1111-4111-8111-111111111111";
+  const today = "2026-12-07";
+  const visitor = {
+    id, name: "Afternoon Visitor", company: "Fixture Company", phone: "0800000000",
+    start: `${today}T13:00`, end: `${today}T13:30`,
+    purposes: ["invoice_submission", "product_presentation"],
+  };
+  let dateLoaded;
+  await page.route("**/api/boss-appointments/owner/calendar?*", async route => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const params = new URL(route.request().url()).searchParams;
+    dateLoaded = [params.get("from"), params.get("until")];
+    if (dateLoaded[1] !== "2026-12-08") return route.fulfill({ response });
+    const { bookings } = await response.json();
+    return route.fulfill({ json: {
+      bookings: [...bookings, visitor, { ...visitor, id: "other-visitor", name: "Second Visitor" }],
+      blocks: [],
+    } });
+  });
+  await page.goto(`${ownerPage}#today?date=${today}&booking=${id}`);
+  await expect(page.getByRole("heading", { name: "นัดวันนี้", exact: true })).toBeHidden();
+  await submitLogin(page, credentials.password);
+
+  const agenda = page.getByRole("region", { name: "นัดวันนี้", exact: true });
+  await expect(agenda).toBeVisible();
+  expect(dateLoaded).toEqual([today, "2026-12-08"]);
+  const target = agenda.getByRole("article").filter({ hasText: "Afternoon Visitor" });
+  await expect(agenda.getByRole("heading", { level: 3 }).first()).toHaveText("13:00–13:30 น. 2 นัด · นัดถัดไป");
+  await expect(agenda.getByRole("article").nth(1)).toContainText("Second Visitor");
+  await expect(target).toBeFocused();
+  await expect(target.getByText("สำนักงาน เอสซี กรุ๊ป")).toBeVisible();
+  await expect(target.getByText("วางบิล", { exact: true })).toBeVisible();
+  await expect(target.getByText("เสนอสินค้า", { exact: true })).toBeVisible();
+  await expect(target.getByRole("link", { name: "โทร 0800000000" })).toHaveAttribute("href", "tel:0800000000");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+
+  await agenda.getByRole("link", { name: "จัดการนัดหมาย" }).click();
+  await expect(page.locator("#calendar")).toContainText("Tomorrow Visitor");
+  await page.getByRole("link", { name: "นัดวันนี้ของหัวหน้า" }).click();
+  await expect(agenda.getByRole("article")).toHaveCount(3);
+  await expect(target.getByText("สำนักงาน เอสซี กรุ๊ป")).toBeHidden();
+});
+
 test("an unscheduled day shows its actual status and opens the hours editor", async ({ page }) => {
   let settingsWrites = 0;
   await page.route("**/api/boss-appointments/owner/settings", async route => {

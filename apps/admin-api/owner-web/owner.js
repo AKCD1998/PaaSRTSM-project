@@ -10,6 +10,11 @@ const ownerHeaderActions = document.querySelector("#owner-header-actions");
 const settingsLink = document.querySelector("#settings-link");
 const settingsPage = document.querySelector("#owner-settings-page");
 const agendaPage = document.querySelector("#owner-agenda");
+const todayPage = document.querySelector("#owner-today");
+const todayTitle = document.querySelector("#today-title");
+const todayDate = document.querySelector("#today-date");
+const todayResults = document.querySelector("#today-results");
+const todayAgenda = document.querySelector("#today-agenda");
 const ownerSummary = document.querySelector(".landing .summary");
 const notice = document.querySelector("#notice");
 const overlay = document.querySelector("#action-overlay");
@@ -48,6 +53,7 @@ const purposeLabels = new Map([
   ["invoice_submission", "วางบิล"],
   ["product_presentation", "เสนอสินค้า"],
 ]);
+const bookingIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 let accepting = false;
 let todayAvailability;
@@ -180,11 +186,13 @@ function clearBlockEditor() {
 
 function showOwnerPage(scroll = false) {
   const showSettings = !manage.hidden && window.location.hash === "#settings";
-  const changed = settingsPage.hidden === showSettings;
+  const showToday = !manage.hidden && isTodayPage();
+  const changed = settingsPage.hidden === showSettings || todayPage.hidden === showToday;
   settingsPage.hidden = !showSettings;
-  agendaPage.hidden = showSettings;
-  ownerSummary.hidden = showSettings;
-  if (showSettings) closeMonthPicker();
+  todayPage.hidden = !showToday;
+  agendaPage.hidden = showSettings || showToday;
+  ownerSummary.hidden = agendaPage.hidden;
+  if (agendaPage.hidden) closeMonthPicker();
   if (showSettings) settingsLink.setAttribute("aria-current", "page");
   else settingsLink.removeAttribute("aria-current");
   if (scroll && changed) window.scrollTo(0, 0);
@@ -204,6 +212,10 @@ function showLogin() {
   calendarResults.textContent = "";
   calendarResults.hidden = true;
   calendar.replaceChildren();
+  todayAgenda.replaceChildren();
+  todayResults.hidden = true;
+  todayDate.textContent = "";
+  activeRange = undefined;
   selectedAgendaDay = undefined;
   agendaGoogleLink.href = "https://calendar.google.com/calendar/r";
   displayedMonth = selectedMonthDay = undefined;
@@ -402,6 +414,97 @@ function googleCalendarEvent(item) {
 
 function eventCard({ item, blocked }) {
   return item.source === "google" ? googleCalendarEvent(item) : calendarEvent(item, blocked);
+}
+
+function isTodayPage() {
+  return /^#today(?:\?|$)/.test(window.location.hash);
+}
+
+function todayBooking(item) {
+  const card = document.createElement("article");
+  card.className = "today-booking";
+  card.id = `today-booking-${item.id}`;
+  card.tabIndex = -1;
+  const title = document.createElement("h4");
+  title.textContent = item.name;
+  const company = document.createElement("p");
+  company.className = "muted";
+  company.textContent = item.company;
+  card.append(title, company);
+
+  const purposes = document.createElement("div");
+  purposes.className = "today-purposes";
+  for (const value of item.purposes ?? []) {
+    if (!purposeLabels.has(value)) continue;
+    const badge = document.createElement("span");
+    badge.textContent = purposeLabels.get(value);
+    purposes.append(badge);
+  }
+  if (purposes.childElementCount) card.append(purposes);
+
+  const actions = document.createElement("div");
+  actions.className = "row";
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "ดูรายละเอียด";
+  const location = document.createElement("p");
+  location.textContent = "สำนักงาน เอสซี กรุ๊ป";
+  const phone = document.createElement("p");
+  phone.textContent = `โทร ${item.phone}`;
+  details.append(summary, location, phone);
+  actions.append(details, callLink(item.phone));
+  card.append(actions);
+  return card;
+}
+
+async function loadTodayAgenda(today) {
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  const date = document.createElement("input");
+  date.type = "date";
+  date.value = params.get("date") ?? "";
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date.value) && date.value.slice(0, 4) !== "9999" ? date.value : today;
+  const requested = params.get("booking");
+  const bookingId = bookingIdPattern.test(requested ?? "") ? requested.toLowerCase() : "";
+  const query = new URLSearchParams({ from: day, until: addDateDays(day, 1) });
+  const { bookings } = await owner(`/calendar?${query}`);
+  const now = Date.now();
+  const slots = new Map();
+  for (const booking of bookings) {
+    if (!slots.has(booking.start)) slots.set(booking.start, []);
+    slots.get(booking.start).push(booking);
+  }
+  const starts = [...slots.keys()].sort();
+  const remaining = day === today ? starts.filter(start => Date.parse(`${slots.get(start)[0].end}+07:00`) > now) : [];
+  const next = remaining.find(start => Date.parse(`${start}+07:00`) > now);
+  const ordered = [...remaining, ...starts.filter(start => !remaining.includes(start))];
+  const sections = ordered.map(start => {
+    const items = slots.get(start);
+    const group = document.createElement("section");
+    group.className = "today-slot";
+    group.classList.toggle("next", start === next);
+    const heading = document.createElement("h3");
+    heading.textContent = eventTime(start, items[0].end);
+    const count = document.createElement("small");
+    count.textContent = `${items.length} นัด${start === next ? " · นัดถัดไป" : ""}`;
+    heading.append(" ", count);
+    group.append(heading, ...items.map(todayBooking));
+    return group;
+  });
+  todayTitle.textContent = day === today ? "นัดวันนี้" : "นัดตามวันที่เลือก";
+  todayDate.textContent = thaiDay.format(bangkokDate(day));
+  todayAgenda.replaceChildren(...sections);
+  const target = bookingId && [...todayAgenda.querySelectorAll(".today-booking")]
+    .find(card => card.id === `today-booking-${bookingId}`);
+  todayResults.textContent = bookingId && !target ? "นัดนี้ไม่อยู่ในตารางแล้ว" : bookings.length ? "" : "ไม่มีนัดในวันนี้";
+  todayResults.hidden = !todayResults.textContent;
+  return target;
+}
+
+function focusBooking(card) {
+  if (!card || todayPage.hidden) return;
+  card.querySelector("details").open = true;
+  card.focus();
+  card.scrollIntoView({ block: "center" });
 }
 
 function renderDayEvents(container, events) {
@@ -663,7 +766,8 @@ async function loadOwner() {
   hours.replaceChildren();
   settings.weekly_hours.forEach(addPeriod);
   bookingWindow = { from: settings.first_date, through: settings.last_date };
-  await loadCalendar(bookingWindow);
+  const todayTarget = isTodayPage() ? await loadTodayAgenda(settings.first_date) : null;
+  if (!isTodayPage()) await loadCalendar(bookingWindow);
   main.prepend(notice);
   login.hidden = true;
   manage.hidden = false;
@@ -671,6 +775,7 @@ async function loadOwner() {
   sessionPanel.hidden = false;
   ownerHeaderActions.hidden = false;
   showOwnerPage();
+  requestAnimationFrame(() => focusBooking(todayTarget));
 }
 
 login.addEventListener("submit", (event) => {
@@ -833,7 +938,24 @@ monthPickerForm.addEventListener("submit", async event => {
 });
 calendarSearch.addEventListener("input", () => renderCalendar(true));
 new ResizeObserver(sizeCalendarScroll).observe(calendar);
-window.addEventListener("hashchange", () => showOwnerPage(true));
+window.addEventListener("hashchange", async () => {
+  if (manage.hidden) return;
+  showOwnerPage(true);
+  if (isTodayPage()) {
+    todayAgenda.replaceChildren();
+    todayResults.hidden = true;
+    let target;
+    await run(async () => {
+      const settings = await owner("/settings");
+      showAccepting(settings);
+      bookingWindow = { from: settings.first_date, through: settings.last_date };
+      target = await loadTodayAgenda(settings.first_date);
+    });
+    focusBooking(target);
+  } else if (!activeRange && window.location.hash !== "#settings") {
+    await run(() => loadCalendar(bookingWindow));
+  }
+});
 
 run(async () => {
   try {

@@ -1,11 +1,10 @@
 "use strict";
 
-const { appointmentMessage } = require("./bossAppointmentsLineMessage");
+const { appointmentMessage, ownerPage } = require("./bossAppointmentsLineMessage");
 
 const LINE_USER = /^U[0-9a-f]{32}$/;
 const outbox = "boss_appointments.line_outbox";
 const purposes = { invoice_submission: "วางบิล (บัญชี)", product_presentation: "เสนอสินค้า (จัดซื้อ)" };
-const ownerPage = "https://paasrtsm-project.onrender.com/boss-appointments/owner/";
 
 function purposeText(keys) {
   return keys.map(key => purposes[key]).filter(Boolean).join(" และ ");
@@ -57,6 +56,8 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
   }
 
   async function enqueue(client, bookingId, userId, kind, details) {
+    const admins = config.adminIds.filter(id => id !== userId);
+    if (!userId && !admins.length) return;
     if (kind === "canceled") {
       await client.query(`
         UPDATE ${outbox} SET state = 'failed'
@@ -71,13 +72,13 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
       ? `คุณได้นัดหมายคุณทรงพล บริษัท เอสซี กรุ๊ป ที่สำนักงานแล้ว\n${time}\n${reason}\n\nหากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE`
       : `นัดหมายกับคุณทรงพลที่สำนักงานถูกยกเลิกแล้ว\n${time}\n${reason}`;
     const administrator = `${status}\n${details.name} จาก ${details.company}\n${time}\n${reason}\n\nหากต้องการเลื่อนหรือยกเลิก กรุณาติดต่อผู้แทนก่อนดำเนินการ\n${ownerPage}`;
-    const admins = config.adminIds.filter(id => id !== userId);
     await client.query(`
       INSERT INTO ${outbox} (booking_id, kind, recipient, message)
       SELECT $1, $2, n.recipient, n.message
       FROM unnest($3::text[], $4::text[]) AS n(recipient, message)
       ON CONFLICT (booking_id, kind, recipient) DO NOTHING
-    `, [bookingId, kind, [userId, ...admins], [representative, ...admins.map(() => administrator)]]);
+    `, [bookingId, kind, [...(userId ? [userId] : []), ...admins],
+      [...(userId ? [representative] : []), ...admins.map(() => administrator)]]);
   }
 
   async function workOnce() {
@@ -98,18 +99,17 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
              claimed.recipient = l.user_id AS representative,
              to_char(b.starts_at, 'YYYY-MM-DD') AS date,
              to_char(b.starts_at, 'HH24:MI') AS start,
-             to_char(b.starts_at + interval '30 minutes', 'HH24:MI') AS end, b.purposes
+             to_char(b.starts_at + interval '30 minutes', 'HH24:MI') AS end,
+             b.visitor_name AS name, b.company, b.purposes
       FROM claimed
-      JOIN boss_appointments.line_bookings l ON l.booking_id = claimed.booking_id
+      LEFT JOIN boss_appointments.line_bookings l ON l.booking_id = claimed.booking_id
       JOIN boss_appointments.bookings b ON b.id = claimed.booking_id
     `);
     if (!job) return;
     let state = "failed";
     if (!job.expired) {
       try {
-        const message = job.representative
-          ? appointmentMessage(job.kind, job, purposeText(job.purposes))
-          : { type: "text", text: job.message };
+        const message = appointmentMessage(job.kind, job, purposeText(job.purposes), !job.representative);
         const response = await fetchImpl("https://api.line.me/v2/bot/message/push", {
           method: "POST",
           headers: {

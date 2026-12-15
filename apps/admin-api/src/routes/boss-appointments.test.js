@@ -66,6 +66,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const sharedSlotsMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/004_allow_shared_appointment_slots.sql"), "utf8");
   const purposesMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/005_add_booking_purposes.sql"), "utf8");
   const lineMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/006_add_line_bookings.sql"), "utf8");
+  const webLineMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/011_allow_line_alerts_for_web_bookings.sql"), "utf8");
   const todayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/007_scope_accepting_to_today.sql"), "utf8");
   const batchMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/008_add_booking_batches.sql"), "utf8");
   const contactMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/009_add_booking_contact_email.sql"), "utf8");
@@ -91,6 +92,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await assert.rejects(otherClient.query(batchMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(contactMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(webLineMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
@@ -516,6 +519,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await t.test("LINE identifies the booker and queues confirmation and cancellation once per recipient", async () => {
     await db.query(lineMigration);
     await db.query(lineMigration);
+    await db.query(webLineMigration);
+    await db.query(webLineMigration);
     const loginChannel = "2013130047";
     const booker = "U" + "1".repeat(32);
     const head = "U" + "2".repeat(32);
@@ -621,7 +626,16 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
       type: "uri", label: "นัดหมายของฉัน", uri: "https://liff.line.me/2013130047-HyBtPDi5/?view=appointments",
     });
     assert.match(JSON.stringify(confirmation.contents.body), /วางบิล.*เสนอสินค้า/);
-    assert.match(outgoing.find(message => message.to === head).messages[0].text, /บริษัททดสอบ[\s\S]*วางบิล[\s\S]*เสนอสินค้า/);
+    const [notice] = outgoing.find(message => message.to === head).messages;
+    assert.equal(notice.type, "flex");
+    assert.match(notice.altText, /^มีนัดใหม่.*12:00–12:30/);
+    assert.match(JSON.stringify(notice.contents.body), /บริษัททดสอบ.*วางบิล.*เสนอสินค้า/);
+    const ownerAction = notice.contents.footer.contents[0].action;
+    assert.deepEqual(ownerAction, {
+      type: "uri", label: "ดูนัดนี้",
+      uri: `https://paasrtsm-project.onrender.com/boss-appointments/owner/#today?date=${date}&booking=${association.booking_id}`,
+    });
+    assert.equal(JSON.stringify(notice).includes(booking.phone), false);
 
     const login = await lineOwner("post", "/auth/login").set("Origin", "https://paasrtsm-project.onrender.com")
       .send(credentials).expect(204);
@@ -638,7 +652,9 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(cancellation.contents.styles.header.backgroundColor, "#A31936");
     assert.deepEqual(cancellation.contents.header.contents[0], wordmark);
     assert.match(cancellation.contents.footer.contents[0].action.uri, /filter=history$/);
-    assert.match(outgoing.slice(2).find(message => message.to === head).messages[0].text, /ยกเลิก/);
+    const [staffCancellation] = outgoing.slice(2).find(message => message.to === head).messages;
+    assert.match(staffCancellation.altText, /^ยกเลิกนัดแล้ว/);
+    assert.equal(staffCancellation.contents.footer.contents[0].action.label, "ดูตารางนัด");
 
     const batchId = randomUUID();
     const { time: _time, idToken: _idToken, ...lineBooking } = payload;
@@ -737,5 +753,20 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
       .set("Origin", "https://paasrtsm-project.onrender.com").set("Cookie", cookie).expect(204);
     await nextCalendarJob();
     assert.equal(inviteCalendar.cancellations, 1);
+
+    const webBooking = { ...booking, name: "Web Visitor for staff", time: "12:00", purposes };
+    await lineApi.post(`${base}/bookings`).set("X-Forwarded-For", "198.51.100.242, 172.64.0.1")
+      .send(webBooking).expect(201);
+    const { rows: [webNotice] } = await db.query(`
+      SELECT o.id, o.booking_id, o.recipient
+      FROM boss_appointments.line_outbox o JOIN boss_appointments.bookings b ON b.id = o.booking_id
+      WHERE b.visitor_name = $1
+    `, [webBooking.name]);
+    assert.equal(webNotice.recipient, head);
+    await db.query("UPDATE boss_appointments.line_outbox SET next_attempt_at = '-infinity' WHERE id = $1", [webNotice.id]);
+    await worker.workOnce();
+    assert.equal(outgoing.at(-1).to, head);
+    assert.match(JSON.stringify(outgoing.at(-1).messages[0].contents.body), /Web Visitor for staff/);
+    assert.match(outgoing.at(-1).messages[0].contents.footer.contents[0].action.uri, new RegExp(`${webNotice.booking_id}$`));
   });
 });
