@@ -32,9 +32,10 @@ async function handleApi(req, res, pathname) {
   const lineKey = req.headers.authorization?.match(/^LineSession ([\w-]{43})$/)?.[1];
   if (route === "POST /auth/line") {
     const { accessToken } = await body(req);
-    if (cookie || accessToken !== "approved-fixture") return json(res, 403, { error: "Forbidden" });
+    const canViewArchive = accessToken === "approved-archive-fixture";
+    if (cookie || (!canViewArchive && accessToken !== "approved-fixture")) return json(res, 403, { error: "Forbidden" });
     const session = randomUUID().replaceAll("-", "") + "123456789ab";
-    sessions.set(session, { accepting: true });
+    sessions.set(session, { accepting: true, canViewArchive });
     return json(res, 200, { session });
   }
   if (route === "POST /auth/login") {
@@ -56,6 +57,12 @@ async function handleApi(req, res, pathname) {
   }
   const session = sessions.get(lineKey || cookie);
   if (!session) return json(res, 401, { error: "Unauthorized" });
+  if (route === "GET /test-archive" && session.canViewArchive) {
+    return json(res, 200, { bookings: [{
+      name: "Archived Fixture", company: "Fixture Company",
+      date: "2026-12-06", start: "13:00", end: "13:30", purposes: ["invoice_submission"],
+    }] });
+  }
   if (route === "GET /calendar") {
     const query = new URL(req.url, "http://127.0.0.1").searchParams;
     const inRange = item => item.start.slice(0, 10) >= query.get("from") &&
@@ -86,6 +93,7 @@ async function handleApi(req, res, pathname) {
   if (route === "GET /settings" || route === "PATCH /settings") {
     return json(res, 200, {
       accepting: session.accepting,
+      ...(session.canViewArchive && { can_view_test_archive: true }),
       today_availability: session.accepting ? "open" : "closed",
       first_date: "2026-12-07",
       last_date: "2027-01-06",

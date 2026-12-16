@@ -335,7 +335,7 @@ function createBossAppointmentsService(db, google = null, line = null) {
                    (statement_timestamp() AT TIME ZONE 'Asia/Bangkok') AS past
           FROM boss_appointments.line_bookings l
           JOIN boss_appointments.bookings b ON b.id = l.booking_id
-          WHERE l.user_id = $1 AND b.starts_at >= ${bangkokToday} - 30
+          WHERE l.user_id = $1 AND b.test_archived_at IS NULL AND b.starts_at >= ${bangkokToday} - 30
         )
         SELECT id, to_char(starts_at, 'YYYY-MM-DD') AS date,
                to_char(starts_at, 'HH24:MI') AS start,
@@ -366,7 +366,7 @@ function createBossAppointmentsService(db, google = null, line = null) {
           SELECT b.contact_email, b.canceled_at, b.starts_at + interval '30 minutes'
               <= (statement_timestamp() AT TIME ZONE 'Asia/Bangkok') AS past
           FROM boss_appointments.bookings b JOIN boss_appointments.line_bookings l ON l.booking_id = b.id
-          WHERE b.id = $1 AND l.user_id = $2
+          WHERE b.id = $1 AND l.user_id = $2 AND b.test_archived_at IS NULL
         `, [id, userId]);
         if (!booking) throw new AppointmentError(404, "ไม่พบนัดหมาย");
         if (booking.canceled_at || booking.past) {
@@ -445,6 +445,16 @@ function createBossAppointmentsService(db, google = null, line = null) {
       return google ? google.ownerCalendar(local, from, until) : local;
     },
 
+    async testBookingArchive() {
+      const { rows } = await db.query(`
+        SELECT ${receiptColumns}, visitor_name AS name, company, purposes
+        FROM boss_appointments.bookings
+        WHERE test_archived_at IS NOT NULL
+        ORDER BY starts_at DESC, id
+      `);
+      return rows;
+    },
+
     async booking(id) {
       return activeBooking(db, id);
     },
@@ -488,7 +498,8 @@ function createBossAppointmentsService(db, google = null, line = null) {
     async cancel(id) {
       return withCalendarLock(db, async (client) => {
         const result = await client.query(`
-          UPDATE boss_appointments.bookings SET canceled_at = coalesce(canceled_at, now()) WHERE id = $1
+          UPDATE boss_appointments.bookings SET canceled_at = coalesce(canceled_at, now())
+          WHERE id = $1 AND test_archived_at IS NULL
         `, [id]);
         if (result.rowCount && google) await google.cancel(client, id);
         if (result.rowCount && line) {

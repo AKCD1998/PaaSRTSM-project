@@ -41,6 +41,7 @@ test("both staff menu views authenticate from LINE without a password or persist
   await expect(page.locator("#login")).toHaveCount(0);
   await page.locator("#settings-link").click();
   await expect(page.locator("#owner-settings-page")).toBeVisible();
+  await expect(page.locator("#test-archive")).toBeHidden();
   await page.goto(ownerPage + "line/?liff.state=" + encodeURIComponent("?view=agenda"));
   await expect(page.locator("#owner-agenda")).toBeVisible();
   await page.locator("#toggle").click();
@@ -53,6 +54,18 @@ test("both staff menu views authenticate from LINE without a password or persist
   await expect(page.locator("#manage")).toBeHidden();
   await page.goto(ownerPage);
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
+});
+
+test("the authenticated admin can read the archived appointments from settings", async ({ page }) => {
+  await mockLine(page, "approved-archive-fixture");
+  await page.goto(ownerPage + "line/");
+  await page.getByRole("link", { name: "ตั้งค่า", exact: true }).click();
+  await page.locator("#test-archive summary").click();
+  const archive = page.locator("#test-archive-items");
+  await expect(archive).toContainText("Archived Fixture");
+  await expect(archive).toContainText("13:00–13:30");
+  await page.locator("#logout").click();
+  await expect(archive).toBeEmpty();
 });
 
 test("the boss can open the web calendar from LINE and resize between narrow and wide views", async ({ page }) => {
