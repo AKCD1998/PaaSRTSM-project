@@ -62,7 +62,11 @@ function calendarFixture({ date, until }) {
       assert.equal(options.headers["If-Match"], event.etag);
       const changes = JSON.parse(options.body);
       if (changes.start) {
-        assert.deepEqual(Object.keys(changes).sort(), ["end", "start"]);
+        assert.deepEqual(Object.keys(changes).sort(), ["end", "extendedProperties", "start"]);
+        const metadata = changes.extendedProperties.private;
+        assert.equal(metadata.scBossBookingId, event.extendedProperties.private.scBossBookingId);
+        assert.equal(metadata.scBossPreviousStart, event.start.dateTime);
+        assert.ok(Number.isFinite(Date.parse(metadata.scBossMovedAt)));
         assert.equal(url.searchParams.get("sendUpdates"), event.attendees?.length ? "all" : "none");
         const updated = { ...event, ...changes, etag: '"moved"' };
         events.set(id, updated);

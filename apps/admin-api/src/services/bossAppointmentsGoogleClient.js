@@ -158,9 +158,20 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
     },
 
     async reschedule(job, event, notifyGuest) {
+      const previousStart = event.start?.dateTime;
+      const changes = bookingTimes(job);
+      if (Number.isFinite(Date.parse(previousStart))) {
+        changes.extendedProperties = {
+          private: {
+            ...event.extendedProperties.private,
+            scBossPreviousStart: previousStart,
+            scBossMovedAt: new Date().toISOString(),
+          },
+        };
+      }
       return api(`${eventPath(job)}?sendUpdates=${notifyGuest ? "all" : "none"}`, {
         method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": event.etag },
-        body: JSON.stringify(bookingTimes(job)),
+        body: JSON.stringify(changes),
       });
     },
 
