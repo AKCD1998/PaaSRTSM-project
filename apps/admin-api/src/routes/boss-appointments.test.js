@@ -71,6 +71,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const batchMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/008_add_booking_batches.sql"), "utf8");
   const contactMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/009_add_booking_contact_email.sql"), "utf8");
   const oneDayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/010_add_today_booking_hours.sql"), "utf8");
+  const rescheduleMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/012_add_appointment_rescheduling.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -98,6 +99,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(oneDayMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(rescheduleMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -122,6 +125,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(contactMigration);
   await db.query(oneDayMigration);
   await db.query(oneDayMigration);
+  await db.query(rescheduleMigration);
+  await db.query(rescheduleMigration);
   const { rows: [migratedBooking] } = await db.query(
     "SELECT purposes, batch_id FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
   );
@@ -788,6 +793,46 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(event.guestsCanInviteOthers, false);
     assert.equal(event.visibility, "private");
     assert.equal(JSON.stringify(event).includes(booking.phone), false);
+
+    const slotsPath = `/bookings/${upcoming.id}/slots?date=${date}`;
+    const authOrigin = "https://paasrtsm-project.onrender.com";
+    await lineOwner("get", slotsPath).expect(401);
+    const slots = await lineOwner("get", slotsPath).set("Cookie", cookie).expect(200);
+    assert.ok(slots.body.times.includes("12:30"), "same-slot bookings remain allowed");
+    const reschedule = (time) => lineOwner("post", `/bookings/${upcoming.id}/reschedule`)
+      .set("Origin", authOrigin).set("Cookie", cookie).send({ date, time, expectedStart: `${date}T12:00` });
+    await reschedule("03:00").expect(409);
+    const moved = await reschedule("12:30").expect(200);
+    assert.equal(moved.body.id, upcoming.id);
+    assert.equal(moved.body.start, `${date}T12:30`);
+    await reschedule("12:30").expect(200);
+    await reschedule("13:00").expect(409);
+    const movedList = await myAppointments({ accessToken }).expect(200);
+    assert.equal(movedList.body.appointments.find(item => item.id === upcoming.id).start, "12:30");
+
+    inviteCalendar.failAfterMove = true;
+    await nextCalendarJob();
+    await nextCalendarJob();
+    const updatedEvent = inviteCalendar.events.get(event.id);
+    assert.equal(inviteCalendar.inserts, 1);
+    assert.equal(inviteCalendar.moves, 1, "a lost response never sends a second change");
+    assert.equal(updatedEvent.start.dateTime, `${date}T12:30:00+07:00`);
+    assert.deepEqual(updatedEvent.attendees, event.attendees);
+
+    await db.query("UPDATE boss_appointments.line_outbox SET next_attempt_at = 'infinity' WHERE state = 'pending'");
+    const firstChange = outgoing.length;
+    await worker.workOnce();
+    await worker.workOnce();
+    const changes = outgoing.slice(firstChange);
+    assert.deepEqual(changes.map(message => message.to).sort(), [booker, head]);
+    for (const { messages } of changes) {
+      for (const message of messages) {
+        assert.match(message.altText, /เลื่อนนัด.*12:30–13:00/);
+        assert.match(JSON.stringify(message.contents.body), /12:00–12:30/);
+      }
+    }
+    await worker.workOnce();
+    assert.equal(outgoing.length, firstChange + 2, "retrying the same move adds no LINE delivery");
     await lineOwner("post", `/bookings/${upcoming.id}/cancel`)
       .set("Origin", "https://paasrtsm-project.onrender.com").set("Cookie", cookie).expect(204);
     await nextCalendarJob();

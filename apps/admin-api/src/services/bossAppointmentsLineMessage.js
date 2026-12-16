@@ -13,9 +13,11 @@ function lineText(text, size, color, weight = "regular") {
   return { type: "text", text, size, color, weight, wrap: true };
 }
 
-function appointmentMessage(kind, { date, start, end, name, company, booking_id: bookingId }, purpose, internal = false) {
+function appointmentMessage(kind, details, purpose, internal = false) {
+  const { date, start, end, name, company, booking_id: bookingId } = details;
   const canceled = kind === "canceled";
-  const status = canceled ? "ยกเลิกนัดแล้ว" : internal ? "มีนัดใหม่" : "ยืนยันนัดหมายแล้ว";
+  const rescheduled = kind === "rescheduled";
+  const status = canceled ? "ยกเลิกนัดแล้ว" : rescheduled ? "เลื่อนนัดแล้ว" : internal ? "มีนัดใหม่" : "ยืนยันนัดหมายแล้ว";
   const day = thaiDay.format(new Date(`${date}T12:00:00+07:00`));
   const time = `${start}–${end} น.`;
   const header = canceled ? "#A31936" : blue;
@@ -53,9 +55,12 @@ function appointmentMessage(kind, { date, start, end, name, company, booking_id:
             contents: [lineText(subject, "lg", ink, "bold"), lineText("สำนักงาน เอสซี กรุ๊ป", "sm", muted)],
           },
           { type: "separator", color: "#E5E8F4" },
+          ...(rescheduled ? [
+            lineText(`เดิม ${thaiDay.format(new Date(`${details.previous_date}T12:00:00+07:00`))} เวลา ${details.previous_time}–${details.previous_end} น.`, "xs", muted),
+          ] : []),
           {
             type: "box", layout: "vertical", spacing: "xs",
-            contents: [lineText(day, "sm", ink, "bold"), lineText(`${time} (เวลาไทย)`, "lg", blue, "bold")],
+            contents: [lineText(rescheduled ? `นัดใหม่ ${day}` : day, "sm", ink, "bold"), lineText(`${time} (เวลาไทย)`, "lg", blue, "bold")],
           },
           ...(purpose ? [lineText(purpose, "sm", muted)] : []),
           ...(!canceled && !internal ? [lineText("หากมีการเปลี่ยนแปลงหรือยกเลิก เราจะแจ้งให้ทราบอีกครั้งทาง LINE", "xs", muted)] : []),

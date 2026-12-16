@@ -188,8 +188,23 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 .agenda-day ul { display: grid; gap: .5rem; list-style: none; margin: 0; padding: .45rem 0 0; }
 .agenda-day .event.booking { padding: .8rem .9rem; border-inline-start: 4px solid var(--appointment-orange); }
 .agenda-day .event-heading small { font-variant-numeric: tabular-nums; font-weight: 650; }
-.agenda-day .event-side { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: center; }
+.agenda-day .event-side { grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center; }
 .agenda-day .event-side > button { justify-self: stretch; }
+.event-side > button.secondary { min-width: 0; }
+#reschedule-dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 1rem 3rem #11152733;
+}
+#reschedule-dialog::backdrop { background: #11152799; }
+#reschedule-dialog h2, #reschedule-dialog p { margin: 0; }
+#reschedule-dialog input, #reschedule-dialog select { max-width: 100%; }
+#reschedule-dialog .reschedule-error { color: #a71e32; }
 .agenda-google-link { display: flex; align-items: center; min-height: 2.75rem; padding: .4rem .85rem; border-top: 1px solid var(--border); font-size: .85rem; }
 .agenda-empty { padding: 1rem; border: 1px dashed var(--border); border-radius: .55rem; text-align: center; }
 #google-calendar-open { display: inline-flex; align-items: center; justify-self: start; min-height: 2.75rem; }
@@ -393,6 +408,7 @@ main.login-mode {
   .event.booking { grid-template-columns: minmax(0, 1fr); padding: .85rem; }
   .event-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .event-side > button { min-width: 0; justify-self: stretch; }
+  .agenda-day .event-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .period-row > label { flex: 1 1 100%; }
   .period-row { gap: .55rem; }
   .period-actions { width: 100%; justify-content: flex-end; }

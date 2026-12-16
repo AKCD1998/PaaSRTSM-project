@@ -94,7 +94,7 @@ const settingsSql = `
   WHERE singleton
 `;
 
-async function readAvailability(db, date = null) {
+async function readAvailability(db, date = null, ignoreBooking = null) {
   const { rows: [state] } = await db.query(`
     WITH settings AS (${settingsSql}),
          booking_day AS (SELECT coalesce($2::date, ${bangkokToday}) AS day)
@@ -122,6 +122,7 @@ async function readAvailability(db, date = null) {
                AND NOT EXISTS (
                  SELECT 1 FROM boss_appointments.bookings AS booking
                  WHERE booking.canceled_at IS NULL
+                   AND booking.id IS DISTINCT FROM $3::uuid
                    AND booking.starts_at <> slot.start
                    AND booking.starts_at > slot.start - interval '30 minutes'
                    AND booking.starts_at < slot.start + interval '30 minutes'
@@ -129,12 +130,12 @@ async function readAvailability(db, date = null) {
              ORDER BY slot.start
            ) AS times
     FROM settings CROSS JOIN booking_day
-  `, [BOOKING_DAYS, date]);
+  `, [BOOKING_DAYS, date, ignoreBooking]);
   return state;
 }
 
-async function availability(db, date) {
-  const state = await readAvailability(db, date);
+async function availability(db, date, ignoreBooking) {
+  const state = await readAvailability(db, date, ignoreBooking);
   if (date < state.first_date || date > state.last_date) {
     throw new AppointmentError(400, "กรุณาเลือกวันที่ภายใน 30 วันข้างหน้า");
   }
@@ -179,6 +180,14 @@ const bookingColumns = `
   to_char(starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end,
   visitor_name AS name, company, phone, purposes, contact_email AS email
 `;
+
+async function activeBooking(db, id) {
+  const { rows: [booking] } = await db.query(`
+    SELECT ${bookingColumns} FROM boss_appointments.bookings WHERE id = $1 AND canceled_at IS NULL
+  `, [id]);
+  if (!booking) throw new AppointmentError(404, "ไม่พบนัดหมายที่ยังใช้งานอยู่");
+  return booking;
+}
 const receiptColumns = `
   id, to_char(starts_at, 'YYYY-MM-DD') AS date,
   to_char(starts_at, 'HH24:MI') AS start,
@@ -368,7 +377,7 @@ function createBossAppointmentsService(db, google = null, line = null) {
           throw new AppointmentError(409, "นัดนี้มีคำขอส่งคำเชิญแล้ว");
         }
         await client.query("UPDATE boss_appointments.bookings SET contact_email = $2 WHERE id = $1", [id, normalized]);
-        await google.enqueueInvite(client, id);
+      await google.enqueueUpdate(client, id);
       });
     },
 
@@ -434,6 +443,46 @@ function createBossAppointmentsService(db, google = null, line = null) {
       `, [from, until]);
       const local = result.rows[0];
       return google ? google.ownerCalendar(local, from, until) : local;
+    },
+
+    async booking(id) {
+      return activeBooking(db, id);
+    },
+
+    async rescheduleSlots(id, date) {
+      dateOnly(date);
+      await activeBooking(db, id);
+      return { times: await availability(db, date, id) };
+    },
+
+    async reschedule(id, body) {
+      const { date, time, expectedStart } = body || {};
+      dateOnly(date);
+      localDateTime(expectedStart);
+      if (typeof time !== "string" || !TIME_PATTERN.test(time)) {
+        throw new AppointmentError(400, "กรุณาเลือกเวลาใหม่");
+      }
+      const nextStart = `${date}T${time}`;
+      return withCalendarLock(db, async (client) => {
+        const booking = await activeBooking(client, id);
+        if (booking.start === nextStart) return booking;
+        if (booking.start !== expectedStart) {
+          throw new AppointmentError(409, "วันเวลานัดเปลี่ยนแล้ว กรุณาโหลดรายการใหม่");
+        }
+        if (!(await availability(client, date, id)).includes(time)) throw new AppointmentError(409, UNAVAILABLE);
+        const { rows: [updated] } = await client.query(`
+          UPDATE boss_appointments.bookings SET starts_at = $2::timestamp
+          WHERE id = $1 RETURNING ${bookingColumns}
+        `, [id, nextStart]);
+        if (google) await google.enqueueUpdate(client, id);
+        if (line) {
+          const { rows: [recipient] } = await client.query(
+            "SELECT user_id FROM boss_appointments.line_bookings WHERE booking_id = $1", [id],
+          );
+          await line.enqueueReschedule(client, updated, booking.start, recipient?.user_id);
+        }
+        return updated;
+      });
     },
 
     async cancel(id) {

@@ -4,6 +4,7 @@ const { appointmentMessage, ownerPage } = require("./bossAppointmentsLineMessage
 
 const LINE_USER = /^U[0-9a-f]{32}$/;
 const outbox = "boss_appointments.line_outbox";
+const rescheduleOutbox = "boss_appointments.line_reschedule_outbox";
 const purposes = { invoice_submission: "วางบิล (บัญชี)", product_presentation: "เสนอสินค้า (จัดซื้อ)" };
 
 function purposeText(keys) {
@@ -57,13 +58,14 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
 
   async function enqueue(client, bookingId, userId, kind, details) {
     const admins = config.adminIds.filter(id => id !== userId);
-    if (!userId && !admins.length) return;
     if (kind === "canceled") {
       await client.query(`
         UPDATE ${outbox} SET state = 'failed'
         WHERE booking_id = $1 AND kind = 'confirmed' AND state = 'pending'
       `, [bookingId]);
+      await invalidateReschedules(client, bookingId);
     }
+    if (!userId && !admins.length) return;
     const time = `${details.date} เวลา ${details.start}–${details.end} น. (เวลาไทย)`;
     const reason = purposeText(details.purposes);
     const status = kind === "confirmed" ? "มีนัดใหม่" : "ยกเลิกนัดแล้ว";
@@ -81,21 +83,43 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
       [...(userId ? [representative] : []), ...admins.map(() => administrator)]]);
   }
 
-  async function workOnce() {
+  async function invalidateReschedules(client, bookingId) {
+    await client.query(`
+      UPDATE ${rescheduleOutbox} SET state = 'failed' WHERE booking_id = $1 AND state = 'pending'
+    `, [bookingId]);
+  }
+
+  async function enqueueReschedule(client, booking, previousStart, userId) {
+    const recipients = [...new Set([userId, ...config.adminIds].filter(Boolean))];
+    await invalidateReschedules(client, booking.id);
+    if (!recipients.length) return;
+    await client.query(`
+      INSERT INTO ${rescheduleOutbox} (booking_id, recipient, previous_start, new_start)
+      SELECT $1, recipient, $2::timestamp, $3::timestamp FROM unnest($4::text[]) AS n(recipient)
+    `, [booking.id, previousStart, booking.start, recipients]);
+  }
+
+  async function claim(table) {
+    const rescheduled = table === rescheduleOutbox;
     // Claim for two minutes before sending; the stable retry key covers a crash after LINE accepts.
     const { rows: [job] } = await db.query(`
       WITH due AS (
-        SELECT id FROM ${outbox}
+        SELECT id FROM ${table}
         WHERE state = 'pending' AND next_attempt_at <= statement_timestamp()
         ORDER BY next_attempt_at, created_at, id
         LIMIT 1 FOR UPDATE SKIP LOCKED
       ), claimed AS (
-        UPDATE ${outbox} AS job
+        UPDATE ${table} AS job
         SET attempts = attempts + 1, next_attempt_at = statement_timestamp() + interval '2 minutes'
         FROM due WHERE job.id = due.id
         RETURNING job.*
       )
       SELECT claimed.*, claimed.created_at < statement_timestamp() - interval '12 hours' AS expired,
+             ${rescheduled ? `'rescheduled' AS kind,
+               to_char(claimed.previous_start, 'YYYY-MM-DD') AS previous_date,
+               to_char(claimed.previous_start, 'HH24:MI') AS previous_time,
+               to_char(claimed.previous_start + interval '30 minutes', 'HH24:MI') AS previous_end,
+               (b.canceled_at IS NULL AND b.starts_at = claimed.new_start) AS current` : "true AS current"},
              claimed.recipient = l.user_id AS representative,
              to_char(b.starts_at, 'YYYY-MM-DD') AS date,
              to_char(b.starts_at, 'HH24:MI') AS start,
@@ -105,13 +129,23 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
       LEFT JOIN boss_appointments.line_bookings l ON l.booking_id = claimed.booking_id
       JOIN boss_appointments.bookings b ON b.id = claimed.booking_id
     `);
+    return job;
+  }
+
+  async function workOnce() {
+    let table = outbox;
+    let job = await claim(table);
+    if (!job) {
+      table = rescheduleOutbox;
+      job = await claim(table);
+    }
     if (!job) return;
     let state = "failed";
-    if (!job.expired) {
+    if (!job.expired && job.current) {
       try {
         const purpose = purposeText(job.purposes);
         const messages = [appointmentMessage(job.kind, job, purpose, !job.representative)];
-        if (job.kind === "confirmed" && job.representative && config.adminIds.includes(job.recipient)) {
+        if (job.kind !== "canceled" && job.representative && config.adminIds.includes(job.recipient)) {
           messages.push(appointmentMessage(job.kind, job, purpose, true));
         }
         const response = await fetchImpl("https://api.line.me/v2/bot/message/push", {
@@ -136,7 +170,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
     }
     const retryAfter = Math.min(3600, 15 * 2 ** Math.min(job.attempts - 1, 8));
     await db.query(`
-      UPDATE ${outbox}
+      UPDATE ${table}
       SET state = $2, next_attempt_at = statement_timestamp() + $3 * interval '1 second'
       WHERE id = $1 AND attempts = $4 AND state = 'pending'
     `, [job.id, state, retryAfter, job.attempts]);
@@ -146,6 +180,7 @@ function createBossAppointmentsLine({ db, config, fetchImpl = fetch }) {
     verifyIdToken,
     verifyAccessToken,
     enqueue,
+    enqueueReschedule,
     workOnce,
     startWorker({ intervalMs = 5000 } = {}) {
       let stopped = false;

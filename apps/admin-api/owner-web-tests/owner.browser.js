@@ -143,6 +143,53 @@ test("staff links open an authenticated day agenda grouped by appointment time",
   await expect(target.getByText("สำนักงาน เอสซี กรุ๊ป")).toBeHidden();
 });
 
+test("staff can move an appointment and the old LINE link finds its new date", async ({ page }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  const id = "11111111-1111-4111-8111-111111111111";
+  const original = `${ownerPage}#today?date=2026-12-08&booking=${id}`;
+  const api = "**/api/boss-appointments/owner";
+  const visitor = {
+    id, name: "Move Fixture", company: "Fixture Company", phone: "0800000000",
+    start: "2026-12-08T13:00", end: "2026-12-08T13:30", purposes: ["invoice_submission"],
+  };
+  const writes = [];
+  await page.route(`${api}/calendar?*`, async route => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const { searchParams } = new URL(route.request().url());
+    const inRange = searchParams.get("from") <= visitor.start.slice(0, 10) &&
+      visitor.start.slice(0, 10) < searchParams.get("until");
+    return route.fulfill({ json: { bookings: inRange ? [visitor] : [], blocks: [] } });
+  });
+  await page.route(`${api}/bookings/${id}`, route => route.fulfill({ json: visitor }));
+  await page.route(`${api}/bookings/${id}/slots?*`, route => route.fulfill({ json: { times: ["13:00", "14:00"] } }));
+  await page.route(`${api}/bookings/${id}/reschedule`, route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    visitor.start = `${body.date}T${body.time}`;
+    visitor.end = `${body.date}T14:30`;
+    return route.fulfill({ json: visitor });
+  });
+  await page.goto(original);
+  await submitLogin(page, credentials.password);
+  await page.getByRole("article").filter({ hasText: visitor.name }).getByRole("button", { name: "เลื่อนนัด" }).click();
+  const dialog = page.getByRole("dialog", { name: "เลื่อนนัด" });
+  await expect(dialog).toBeVisible();
+  const newSlots = page.waitForResponse(response => response.url().endsWith(`/bookings/${id}/slots?date=2026-12-09`));
+  await dialog.getByLabel("วันที่ใหม่").fill("2026-12-09");
+  await newSlots;
+  await dialog.getByLabel("เวลาใหม่").selectOption("14:00");
+  await dialog.getByRole("button", { name: "บันทึกเวลาใหม่" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#action-overlay")).toContainText("เลื่อนนัดแล้ว");
+  expect(writes).toEqual([{ date: "2026-12-09", time: "14:00", expectedStart: "2026-12-08T13:00" }]);
+  await page.goto(original);
+  await page.reload();
+  const moved = page.getByRole("article").filter({ hasText: visitor.name });
+  await expect(moved).toBeFocused();
+  await expect(page.getByRole("heading", { name: /14:00–14:30/ })).toBeVisible();
+});
+
 test("an unscheduled day can take bookings after saving one-day hours", async ({ page }, testInfo) => {
   if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
   let initialSettings;

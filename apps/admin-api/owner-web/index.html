@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="./owner.css?v=26">
-  <script defer src="./owner.js?v=27"></script>
+  <link rel="stylesheet" href="./owner.css?v=27">
+  <script defer src="./owner.js?v=28"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -203,6 +203,25 @@
         </form>
       </section>
     </div>
+    <dialog id="reschedule-dialog" aria-labelledby="reschedule-title">
+      <form id="reschedule-form" class="stack">
+        <h2 id="reschedule-title">เลื่อนนัด</h2>
+        <p id="reschedule-current" class="muted"></p>
+        <div class="form-row">
+          <label>วันที่ใหม่ <input type="date" name="date" required></label>
+          <label>เวลาใหม่
+            <select name="time" required disabled>
+              <option value="">เลือกเวลาใหม่</option>
+            </select>
+          </label>
+        </div>
+        <p id="reschedule-status" class="muted" role="status" hidden></p>
+        <div class="row">
+          <button type="submit" disabled>บันทึกเวลาใหม่</button>
+          <button id="close-reschedule" type="button" class="secondary">ปิด</button>
+        </div>
+      </form>
+    </dialog>
     <noscript>โปรดเปิด JavaScript เพื่อใช้ระบบนัดหมาย</noscript>
   </main>
   <template id="weekly-period">
