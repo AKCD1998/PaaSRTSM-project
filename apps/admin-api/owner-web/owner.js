@@ -120,8 +120,11 @@ async function enterFromLine() {
     if (!/^[\w-]{43}$/.test(session)) throw new Error();
     lineSession = session;
     // Only read LIFF parameters after init has restored the requested view.
-    const agenda = new URLSearchParams(location.search).get("view") === "agenda";
-    history.replaceState(null, "", location.pathname + (agenda ? "#appointments" : "#today"));
+    const view = new URLSearchParams(location.search).get("view");
+    const initialPage = { agenda: "#appointments", calendar: "#calendar-month" };
+    const currentPage = isTodayPage() || isMonthPage() || ["#settings", "#appointments"].includes(location.hash);
+    const hash = currentPage ? location.hash : Object.hasOwn(initialPage, view) ? initialPage[view] : "#today";
+    history.replaceState(null, "", location.pathname + hash);
     lineGate.hidden = true;
   } catch (error) {
     if (error.status === 403) return showLineGate("บัญชี LINE นี้ไม่มีสิทธิ์จัดการนัด");
@@ -267,7 +270,7 @@ function showOwnerPage(scroll = false) {
   settingsPage.hidden = !showSettings;
   todayPage.hidden = !showToday;
   agendaPage.hidden = showSettings || showToday;
-  ownerSummary.hidden = agendaPage.hidden;
+  ownerSummary.hidden = agendaPage.hidden || (!manage.hidden && isMonthPage());
   if (agendaPage.hidden) closeMonthPicker();
   if (showSettings) settingsLink.setAttribute("aria-current", "page");
   else settingsLink.removeAttribute("aria-current");
@@ -497,6 +500,10 @@ function eventCard({ item, blocked }) {
 
 function isTodayPage() {
   return /^#today(?:\?|$)/.test(window.location.hash);
+}
+
+function isMonthPage() {
+  return window.location.hash === "#calendar-month";
 }
 
 function todayBooking(item) {
@@ -759,7 +766,7 @@ function showCalendarView(show) {
 }
 
 function agendaRangeForDay(day) {
-  if (day >= activeRange.from && day <= activeRange.through) return activeRange;
+  if (activeRange && day >= activeRange.from && day <= activeRange.through) return activeRange;
   if (day >= bookingWindow.from && day <= bookingWindow.through) return bookingWindow;
   const days = (bangkokDate(bookingWindow.through) - bangkokDate(bookingWindow.from)) / 86_400_000;
   return { from: day, through: addDateDays(day, days) };
@@ -842,6 +849,18 @@ async function loadMonth(month, selected = selectedMonthDay) {
   monthTitle.textContent = thaiMonth.format(bangkokDate(month));
   monthDays.replaceChildren(rows);
   selectMonthDay(selected && byDay.has(selected) ? selected : today >= month && today < nextMonth ? today : month);
+}
+
+async function loadAgendaView() {
+  if (isMonthPage()) {
+    const day = selectedMonthDay ?? selectedAgendaDay ?? bookingWindow.from;
+    await loadMonth(displayedMonth ?? `${day.slice(0, 7)}-01`, day);
+    showCalendarView(true);
+  } else {
+    if (!calendarMonthView.hidden) await loadCalendar(agendaRangeForDay(selectedMonthDay), selectedMonthDay);
+    else if (!activeRange) await loadCalendar(bookingWindow);
+    showCalendarView(false);
+  }
 }
 
 async function refreshCalendar() {
@@ -948,7 +967,7 @@ async function loadOwner() {
   settings.weekly_hours.forEach(addPeriod);
   bookingWindow = { from: settings.first_date, through: settings.last_date };
   const todayTarget = isTodayPage() ? await loadTodayAgenda(settings.first_date) : null;
-  if (!isTodayPage()) await loadCalendar(bookingWindow);
+  if (!isTodayPage()) await loadAgendaView();
   main.prepend(notice);
   login.hidden = true;
   manage.hidden = false;
@@ -1102,11 +1121,14 @@ calendarToday.addEventListener("click", () => run(() => {
 calendarMode.addEventListener("click", () => run(async () => {
   if (calendarMonthView.hidden) {
     await loadMonth(`${selectedAgendaDay.slice(0, 7)}-01`, selectedAgendaDay);
+    history.replaceState(null, "", "#calendar-month");
     showCalendarView(true);
   } else {
     await loadCalendar(agendaRangeForDay(selectedMonthDay), selectedMonthDay);
+    history.replaceState(null, "", "#appointments");
     showCalendarView(false);
   }
+  showOwnerPage();
 }));
 document.querySelector("#month-prev").addEventListener("click", () => run(() => loadMonth(shiftMonth(displayedMonth, -1), null)));
 document.querySelector("#month-next").addEventListener("click", () => run(() => loadMonth(shiftMonth(displayedMonth, 1), null)));
@@ -1150,10 +1172,10 @@ monthPickerForm.addEventListener("submit", async event => {
 });
 calendarSearch.addEventListener("input", () => renderCalendar(true));
 new ResizeObserver(sizeCalendarScroll).observe(calendar);
-window.addEventListener("hashchange", async () => {
+window.addEventListener("hashchange", async event => {
   if (manage.hidden) return;
-  showOwnerPage(true);
   if (isTodayPage()) {
+    showOwnerPage(true);
     todayAgenda.replaceChildren();
     todayResults.hidden = true;
     let target;
@@ -1164,8 +1186,20 @@ window.addEventListener("hashchange", async () => {
       target = await loadTodayAgenda(settings.first_date);
     });
     focusBooking(target);
-  } else if (!activeRange && window.location.hash !== "#settings") {
-    await run(() => loadCalendar(bookingWindow));
+  } else if (window.location.hash === "#settings") {
+    showOwnerPage(true);
+  } else {
+    const openingAgenda = agendaPage.hidden;
+    await run(async () => {
+      try {
+        await loadAgendaView();
+      } catch (error) {
+        history.replaceState(null, "", location.pathname + new URL(event.oldURL).hash);
+        throw error;
+      }
+      showOwnerPage(true);
+      if (openingAgenda) document.querySelector("#calendar-title").focus({ preventScroll: true });
+    });
   }
 });
 
