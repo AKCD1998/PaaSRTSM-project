@@ -44,21 +44,26 @@ function contactText(value) {
   return text;
 }
 
+function hoursRange(start, end, errorMessage) {
+  if (typeof start !== "string" || !TIME_PATTERN.test(start) ||
+      typeof end !== "string" || !(TIME_PATTERN.test(end) || end === "24:00")) {
+    throw new AppointmentError(400, errorMessage);
+  }
+  const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  if (minutes(end) - minutes(start) < SLOT_MINUTES) {
+    throw new AppointmentError(400, "แต่ละช่วงรับนัดต้องยาวอย่างน้อย 30 นาที");
+  }
+}
+
 function weeklyHours(value) {
+  const errorMessage = "กรุณาระบุเวลารับนัดประจำสัปดาห์ให้ถูกต้อง";
   if (!Array.isArray(value) || value.length > 48 * 7) {
-    throw new AppointmentError(400, "กรุณาระบุเวลารับนัดประจำสัปดาห์ให้ถูกต้อง");
+    throw new AppointmentError(400, errorMessage);
   }
   const hours = value.map((period) => {
     const { weekday, start, end } = period || {};
-    if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7 ||
-        typeof start !== "string" || !TIME_PATTERN.test(start) ||
-        typeof end !== "string" || !(TIME_PATTERN.test(end) || end === "24:00")) {
-      throw new AppointmentError(400, "กรุณาระบุเวลารับนัดประจำสัปดาห์ให้ถูกต้อง");
-    }
-    const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-    if (minutes(end) - minutes(start) < SLOT_MINUTES) {
-      throw new AppointmentError(400, "แต่ละช่วงรับนัดต้องยาวอย่างน้อย 30 นาที");
-    }
+    if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) throw new AppointmentError(400, errorMessage);
+    hoursRange(start, end, errorMessage);
     return { weekday, start, end };
   }).sort((a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start));
 
@@ -80,6 +85,9 @@ const bangkokToday = "(statement_timestamp() AT TIME ZONE 'Asia/Bangkok')::date"
 const acceptingToday = `(accepting OR accepting_set_on <> ${bangkokToday})`;
 const settingsSql = `
   SELECT ${acceptingToday} AS accepting, weekly_hours,
+         CASE WHEN today_override_on = ${bangkokToday} THEN
+           jsonb_build_object('start', left(today_override_start::text, 5), 'end', left(today_override_end::text, 5))
+         END AS today_override,
          to_char(${bangkokToday}, 'YYYY-MM-DD') AS first_date,
          to_char(${bangkokToday} + $1::integer, 'YYYY-MM-DD') AS last_date
   FROM boss_appointments.settings
@@ -93,7 +101,11 @@ async function readAvailability(db, date = null) {
     SELECT settings.*, extract(isodow FROM booking_day.day)::integer AS weekday,
            ARRAY(
              SELECT to_char(slot.start, 'HH24:MI')
-             FROM jsonb_to_recordset(settings.weekly_hours) AS period(weekday int, start time, "end" time)
+             FROM jsonb_to_recordset(
+               CASE WHEN booking_day.day = settings.first_date::date AND settings.today_override IS NOT NULL THEN
+                 jsonb_build_array(settings.today_override || jsonb_build_object('weekday', extract(isodow FROM booking_day.day)::integer))
+               ELSE settings.weekly_hours END
+             ) AS period(weekday int, start time, "end" time)
              CROSS JOIN LATERAL generate_series(
                booking_day.day + period.start,
                booking_day.day + period."end" - interval '30 minutes',
@@ -133,7 +145,7 @@ async function availability(db, date) {
 async function ownerSettings(db) {
   const { weekday, times, ...settings } = await readAvailability(db);
   let todayAvailability = "open";
-  if (!settings.weekly_hours.some(period => period.weekday === weekday)) todayAvailability = "no_schedule";
+  if (!settings.today_override && !settings.weekly_hours.some(period => period.weekday === weekday)) todayAvailability = "no_schedule";
   else if (!settings.accepting) todayAvailability = "closed";
   else if (!times.length) todayAvailability = "no_slots";
   return { ...settings, timezone: "Asia/Bangkok", today_availability: todayAvailability };
@@ -202,10 +214,9 @@ function createBossAppointmentsService(db, google = null, line = null) {
   return {
     async settings(includeHours = false) {
       if (includeHours) return ownerSettings(db);
-      const { rows: [state] } = await db.query(settingsSql, [BOOKING_DAYS]);
-      const { weekly_hours: _hours, ...status } = state;
+      const { rows: [{ first_date, last_date }] } = await db.query(settingsSql, [BOOKING_DAYS]);
       // Existing public clients use accepting to show the date picker for all dates.
-      return { ...status, accepting: true, timezone: "Asia/Bangkok" };
+      return { first_date, last_date, accepting: true, timezone: "Asia/Bangkok" };
     },
 
     async slots(date) {
@@ -377,6 +388,27 @@ function createBossAppointmentsService(db, google = null, line = null) {
           WHERE singleton
         `, [accepting ?? null, validatedHours]);
         return ownerSettings(client);
+      });
+    },
+
+    async openToday(body) {
+      const { date, start, end } = body || {};
+      dateOnly(date);
+      hoursRange(start, end, "กรุณาระบุเวลาเริ่มและสิ้นสุดของวันนี้ให้ถูกต้อง");
+      return withCalendarLock(db, async (client) => {
+        const updated = await client.query(`
+          UPDATE boss_appointments.settings
+          SET today_override_on = $1::date, today_override_start = $2::time, today_override_end = $3::time,
+              accepting = true, accepting_set_on = $1::date
+          WHERE singleton AND $1::date = ${bangkokToday}
+        `, [date, start, end]);
+        if (!updated.rowCount) throw new AppointmentError(409, "วันที่เปลี่ยนแล้ว กรุณาเปิดหน้าตารางนัดอีกครั้ง");
+        const settings = await ownerSettings(client);
+        if (settings.first_date !== date) throw new AppointmentError(409, "วันที่เปลี่ยนแล้ว กรุณาเปิดหน้าตารางนัดอีกครั้ง");
+        if (settings.today_availability !== "open") {
+          throw new AppointmentError(409, "ช่วงนี้ไม่มีเวลาที่จองได้ กรุณาเลือกช่วงใหม่");
+        }
+        return settings;
       });
     },
 

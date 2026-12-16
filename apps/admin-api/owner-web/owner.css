@@ -115,6 +115,17 @@ button.danger { color: #8a1430; background: white; border-color: #b54b65; }
 .summary-block { display: grid; flex: 1 1 16rem; gap: .8rem; }
 .summary-status { flex: 0 1 auto; align-content: start; justify-items: end; text-align: right; }
 .summary-status .row { justify-content: flex-end; }
+#today-hours-form {
+  width: 100%;
+  min-width: 0;
+  padding: .9rem;
+  background: #f4f5ff;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  text-align: left;
+}
+#today-hours-form .row { justify-content: flex-start; }
+#today-hours-form input[type="time"] { appearance: none; -webkit-appearance: none; }
 #share-status:empty { display: none; }
 .status-toggle { display: inline-flex; align-items: center; gap: .5rem; background: #0f7a3a; border-color: #0f7a3a; }
 .status-toggle.closed { background: #c2263c; border-color: #c2263c; }
