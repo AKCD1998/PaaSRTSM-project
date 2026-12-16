@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="/boss-appointments/owner/owner.css?v=27">
-  <script defer src="/boss-appointments/owner/owner.js?v=29"></script>
+  <link rel="stylesheet" href="/boss-appointments/owner/owner.css?v=28">
+  <script defer src="/boss-appointments/owner/owner.js?v=30"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -96,14 +96,17 @@
             <h2 id="today-title">นัดวันนี้</h2>
             <p id="today-date" class="muted"></p>
           </div>
-          <a href="#appointments">จัดการนัดหมาย</a>
+          <nav class="row today-navigation" aria-label="มุมมองตารางนัด">
+            <a class="today-calendar-link" href="#calendar-month">ปฏิทินเดือน</a>
+            <a href="#appointments">จัดการนัดหมาย</a>
+          </nav>
         </div>
         <p id="today-results" class="muted" role="status" hidden></p>
         <div id="today-agenda" class="stack"></div>
       </section>
       <section id="owner-agenda" class="panel" aria-labelledby="calendar-title">
         <div class="section-head">
-          <h2 id="calendar-title">ปฏิทินและรายการนัด</h2>
+          <h2 id="calendar-title" tabindex="-1">ปฏิทินและรายการนัด</h2>
           <div class="row agenda-actions">
             <button id="calendar-today" type="button" aria-pressed="false">วันนี้</button>
             <button id="month-today" type="button" hidden>วันนี้</button>
@@ -164,21 +167,23 @@
             </div>
             <button id="month-next" class="secondary" type="button" aria-label="เดือนถัดไป">›</button>
           </div>
-          <table class="month-grid" aria-labelledby="calendar-month-title">
-            <thead>
-              <tr>
-                <th scope="col" abbr="อาทิตย์">อา.</th><th scope="col" abbr="จันทร์">จ.</th>
-                <th scope="col" abbr="อังคาร">อ.</th><th scope="col" abbr="พุธ">พ.</th>
-                <th scope="col" abbr="พฤหัสบดี">พฤ.</th><th scope="col" abbr="ศุกร์">ศ.</th>
-                <th scope="col" abbr="เสาร์">ส.</th>
-              </tr>
-            </thead>
-            <tbody id="calendar-month-days"></tbody>
-          </table>
-          <section class="month-day-detail" aria-labelledby="month-day-title">
-            <h3 id="month-day-title" tabindex="-1"></h3>
-            <div id="month-day-events" class="stack"></div>
-          </section>
+          <div class="month-layout">
+            <table class="month-grid" aria-labelledby="calendar-month-title">
+              <thead>
+                <tr>
+                  <th scope="col" abbr="อาทิตย์">อา.</th><th scope="col" abbr="จันทร์">จ.</th>
+                  <th scope="col" abbr="อังคาร">อ.</th><th scope="col" abbr="พุธ">พ.</th>
+                  <th scope="col" abbr="พฤหัสบดี">พฤ.</th><th scope="col" abbr="ศุกร์">ศ.</th>
+                  <th scope="col" abbr="เสาร์">ส.</th>
+                </tr>
+              </thead>
+              <tbody id="calendar-month-days"></tbody>
+            </table>
+            <section class="month-day-detail" aria-labelledby="month-day-title">
+              <h3 id="month-day-title" tabindex="-1"></h3>
+              <div id="month-day-events" class="stack"></div>
+            </section>
+          </div>
           <a id="google-calendar-open" href="https://calendar.google.com/calendar/r/month" target="_blank" rel="noopener noreferrer">เปิดใน Google Calendar</a>
         </div>
       </section>

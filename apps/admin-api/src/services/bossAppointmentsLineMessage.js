@@ -13,6 +13,15 @@ function lineText(text, size, color, weight = "regular") {
   return { type: "text", text, size, color, weight, wrap: true };
 }
 
+function representativeTitle(purposes = []) {
+  const accounting = purposes.includes("invoice_submission");
+  const purchasing = purposes.includes("product_presentation");
+  if (accounting && purchasing) return "นัดพบฝ่ายจัดซื้อและบัญชี";
+  if (purchasing) return "นัดพบฝ่ายจัดซื้อ";
+  if (accounting) return "นัดพบฝ่ายบัญชี";
+  return "นัดหมายกับเอสซี กรุ๊ป";
+}
+
 function appointmentMessage(kind, details, purpose, internal = false) {
   const { date, start, end, name, company, booking_id: bookingId } = details;
   const canceled = kind === "canceled";
@@ -21,7 +30,7 @@ function appointmentMessage(kind, details, purpose, internal = false) {
   const day = thaiDay.format(new Date(`${date}T12:00:00+07:00`));
   const time = `${start}–${end} น.`;
   const header = canceled ? "#A31936" : blue;
-  const subject = internal ? `${name} · ${company}` : "นัดพบคุณทรงพล";
+  const subject = internal ? `${name} · ${company}` : representativeTitle(details.purposes);
   const action = internal ? {
     type: "uri", label: canceled ? "ดูตารางนัด" : "ดูนัดนี้",
     uri: `${ownerPage}#today?${new URLSearchParams({ date, ...(!canceled && { booking: bookingId }) })}`,
@@ -31,7 +40,7 @@ function appointmentMessage(kind, details, purpose, internal = false) {
 
   return {
     type: "flex",
-    altText: `${status} · ${internal ? "" : "พบคุณทรงพล · "}${day} ${time} (เวลาไทย)`,
+    altText: `${status} · ${internal ? "" : `${subject} · `}${day} ${time} (เวลาไทย)`,
     contents: {
       type: "bubble",
       size: "mega",

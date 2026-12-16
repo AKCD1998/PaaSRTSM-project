@@ -55,6 +55,45 @@ test("both staff menu views authenticate from LINE without a password or persist
   await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
 });
 
+test("the boss can open the web calendar from LINE and resize between narrow and wide views", async ({ page }) => {
+  await mockLine(page, "approved-fixture");
+  await page.setViewportSize({ width: 344, height: 780 });
+  await page.goto(ownerPage + "line/");
+  const today = page.getByRole("region", { name: "นัดวันนี้", exact: true });
+  await today.getByRole("link", { name: "ปฏิทินเดือน", exact: true }).click();
+
+  const month = page.locator("#calendar-month-view");
+  const grid = month.getByRole("table", { name: "ธันวาคม 2569" });
+  const detail = month.getByRole("region", { name: /8 ธันวาคม พ\.ศ\. 2569/ });
+  const date = month.locator("[data-date='2026-12-08']");
+  const name = date.locator(".month-event-name").first();
+  await expect(page).toHaveURL(/#calendar-month$/);
+  await expect(grid).toBeVisible();
+  await expect(today).toBeHidden();
+  await expect(name).toBeHidden();
+  await date.click();
+  await expect(detail).toContainText("Tomorrow Visitor");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(344);
+
+  await page.setViewportSize({ width: 690, height: 780 });
+  await expect(name).toBeVisible();
+  await expect(date).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(690);
+
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const [gridBox, detailBox] = await Promise.all([grid.boundingBox(), detail.boundingBox()]);
+  expect(detailBox.x).toBeGreaterThan(gridBox.x + gridBox.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1000);
+
+  await page.reload();
+  await expect(grid).toBeVisible();
+  await expect(page.locator("#login")).toHaveCount(0);
+  await page.getByRole("button", { name: "ดูแบบลิสต์", exact: true }).click();
+  await expect(page.getByRole("searchbox", { name: "ค้นหาในวาระ" })).toBeVisible();
+  await page.getByRole("link", { name: "นัดวันนี้ของหัวหน้า", exact: true }).click();
+  await expect(today).toBeVisible();
+});
+
 test("a forwarded menu URL never inherits the browser password session", async ({ page }) => {
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);

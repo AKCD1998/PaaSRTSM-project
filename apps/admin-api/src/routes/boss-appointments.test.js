@@ -11,9 +11,26 @@ const { loadConfig } = require("../config");
 const { createApp } = require("../server");
 const { calendarFixture } = require("./boss-appointments-google.fixture");
 const { createBossAppointmentsGoogleClient } = require("../services/bossAppointmentsGoogleClient");
+const { appointmentMessage } = require("../services/bossAppointmentsLineMessage");
 
 const databaseUrl = process.env.BOSS_APPOINTMENTS_TEST_DATABASE_URL;
 const base = "/api/boss-appointments";
+
+test("LINE confirmation titles match the selected departments", () => {
+  const details = { date: "2026-12-18", start: "14:30", end: "15:00" };
+  const cases = [
+    [["invoice_submission"], "นัดพบฝ่ายบัญชี"],
+    [["product_presentation"], "นัดพบฝ่ายจัดซื้อ"],
+    [["invoice_submission", "product_presentation"], "นัดพบฝ่ายจัดซื้อและบัญชี"],
+    [["product_presentation", "invoice_submission"], "นัดพบฝ่ายจัดซื้อและบัญชี"],
+    [[], "นัดหมายกับเอสซี กรุ๊ป"],
+  ];
+  for (const [purposes, title] of cases) {
+    const message = appointmentMessage("confirmed", { ...details, purposes }, "");
+    assert.equal(message.contents.body.contents[0].contents[0].text, title);
+    assert.ok(message.altText.startsWith(`ยืนยันนัดหมายแล้ว · ${title} · `));
+  }
+});
 
 test("only the approved calendar receives booking details, with no visitor contact fields", async () => {
   const mock = calendarFixture({});
@@ -779,6 +796,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     const [confirmation, staffCopy] = outgoing.find(message => message.to === booker).messages;
     assert.equal(confirmation.type, "flex");
     assert.match(confirmation.altText, /ยืนยันนัดหมายแล้ว.*12:00–12:30/);
+    assert.equal(confirmation.contents.body.contents[0].contents[0].text, "นัดพบฝ่ายจัดซื้อและบัญชี");
     assert.equal(confirmation.contents.styles.header.backgroundColor, "#2511CB");
     const [wordmark] = confirmation.contents.header.contents;
     assert.equal(wordmark.type, "image");
@@ -793,6 +811,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.deepEqual(staffCopy, notice);
     assert.equal(notice.type, "flex");
     assert.match(notice.altText, /^มีนัดใหม่.*12:00–12:30/);
+    assert.equal(notice.contents.body.contents[0].contents[0].text, `${booking.name} · ${booking.company}`);
     assert.match(JSON.stringify(notice.contents.body), /บริษัททดสอบ.*วางบิล.*เสนอสินค้า/);
     const ownerAction = notice.contents.footer.contents[0].action;
     assert.deepEqual(ownerAction, {
