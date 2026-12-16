@@ -10,7 +10,10 @@ const ownerHeaderActions = document.querySelector("#owner-header-actions");
 const settingsLink = document.querySelector("#settings-link");
 const settingsPage = document.querySelector("#owner-settings-page");
 const agendaPage = document.querySelector("#owner-agenda");
+const agendaHeader = document.querySelector("#agenda-header");
 const todayPage = document.querySelector("#owner-today");
+const todayHeader = document.querySelector("#today-header");
+const ownerViews = document.querySelector("#owner-views");
 const todayTitle = document.querySelector("#today-title");
 const todayDate = document.querySelector("#today-date");
 const todayResults = document.querySelector("#today-results");
@@ -27,8 +30,6 @@ const calendar = document.querySelector("#calendar");
 const calendarScroll = document.querySelector("#calendar-scroll");
 const calendarSearch = document.querySelector("#calendar-search");
 const calendarResults = document.querySelector("#calendar-results");
-const calendarToday = document.querySelector("#calendar-today");
-const calendarMode = document.querySelector("#calendar-mode");
 const agendaListView = document.querySelector("#agenda-list-view");
 const agendaGoogleLink = document.querySelector(".agenda-google-link");
 const calendarMonthView = document.querySelector("#calendar-month-view");
@@ -272,6 +273,15 @@ function showOwnerPage(scroll = false) {
   agendaPage.hidden = showSettings || showToday;
   ownerSummary.hidden = agendaPage.hidden || (!manage.hidden && isMonthPage());
   if (agendaPage.hidden) closeMonthPicker();
+  if (!manage.hidden && !showSettings) {
+    const header = showToday ? todayHeader : agendaHeader;
+    if (ownerViews.parentElement !== header) header.append(ownerViews);
+    const current = showToday ? "#today" : isMonthPage() ? "#calendar-month" : "#appointments";
+    for (const link of ownerViews.querySelectorAll("a")) {
+      if (link.hash === current) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+  }
   if (showSettings) settingsLink.setAttribute("aria-current", "page");
   else settingsLink.removeAttribute("aria-current");
   if (scroll && changed) window.scrollTo(0, 0);
@@ -742,7 +752,7 @@ async function fetchCalendar(from, until) {
 }
 
 async function loadCalendar(range = activeRange, selected = selectedAgendaDay) {
-  const { from, through, preset } = range;
+  const { from, through } = range;
   const events = await fetchCalendar(from, addDateDays(through, 1));
   calendarEvents = events.map(event => searchableEvent(event, from));
   const day = selected >= from && selected <= through ? selected : from;
@@ -753,16 +763,12 @@ async function loadCalendar(range = activeRange, selected = selectedAgendaDay) {
   calendarFrom.value = from;
   calendarThrough.value = through;
   inheritedThrough = through;
-  calendarToday.setAttribute("aria-pressed", String(preset === "today"));
 }
 
 function showCalendarView(show) {
   agendaListView.hidden = show;
   calendarMonthView.hidden = !show;
-  calendarToday.hidden = show;
-  monthToday.hidden = !show;
   if (!show) closeMonthPicker();
-  calendarMode.textContent = show ? "ดูแบบลิสต์" : "ปฏิทิน";
 }
 
 function agendaRangeForDay(day) {
@@ -853,8 +859,10 @@ async function loadMonth(month, selected = selectedMonthDay) {
 
 async function loadAgendaView() {
   if (isMonthPage()) {
-    const day = selectedMonthDay ?? selectedAgendaDay ?? bookingWindow.from;
-    await loadMonth(displayedMonth ?? `${day.slice(0, 7)}-01`, day);
+    const enteringMonth = calendarMonthView.hidden;
+    const day = (enteringMonth ? selectedAgendaDay : selectedMonthDay) ?? bookingWindow.from;
+    const month = enteringMonth ? `${day.slice(0, 7)}-01` : displayedMonth;
+    await loadMonth(month, day);
     showCalendarView(true);
   } else {
     if (!calendarMonthView.hidden) await loadCalendar(agendaRangeForDay(selectedMonthDay), selectedMonthDay);
@@ -1114,29 +1122,17 @@ calendarForm.addEventListener("submit", event => {
   event.preventDefault();
   applyCalendarRange();
 });
-calendarToday.addEventListener("click", () => run(() => {
-  const { from } = bookingWindow;
-  return loadCalendar(activeRange.preset === "today" ? bookingWindow : { from, through: from, preset: "today" }, from);
-}));
-calendarMode.addEventListener("click", () => run(async () => {
-  if (calendarMonthView.hidden) {
-    await loadMonth(`${selectedAgendaDay.slice(0, 7)}-01`, selectedAgendaDay);
-    history.replaceState(null, "", "#calendar-month");
-    showCalendarView(true);
-  } else {
-    await loadCalendar(agendaRangeForDay(selectedMonthDay), selectedMonthDay);
-    history.replaceState(null, "", "#appointments");
-    showCalendarView(false);
-  }
-  showOwnerPage();
-}));
 document.querySelector("#month-prev").addEventListener("click", () => run(() => loadMonth(shiftMonth(displayedMonth, -1), null)));
 document.querySelector("#month-next").addEventListener("click", () => run(() => loadMonth(shiftMonth(displayedMonth, 1), null)));
-monthToday.addEventListener("click", () => run(() => {
-  const today = bookingWindow.from;
-  if (monthEventsByDay.has(today) && today.startsWith(displayedMonth.slice(0, 7))) selectMonthDay(today);
-  else return loadMonth(`${today.slice(0, 7)}-01`, today);
-}));
+monthToday.addEventListener("click", async () => {
+  closeMonthPicker();
+  await run(() => {
+    const today = bookingWindow.from;
+    if (monthEventsByDay.has(today) && today.startsWith(displayedMonth.slice(0, 7))) selectMonthDay(today);
+    else return loadMonth(`${today.slice(0, 7)}-01`, today);
+  });
+  monthPickerToggle.focus();
+});
 function closeMonthPicker() {
   monthPickerForm.hidden = true;
   monthPickerToggle.setAttribute("aria-expanded", "false");

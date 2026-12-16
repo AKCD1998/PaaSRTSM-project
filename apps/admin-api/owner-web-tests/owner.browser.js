@@ -60,7 +60,15 @@ test("the boss can open the web calendar from LINE and resize between narrow and
   await page.setViewportSize({ width: 344, height: 780 });
   await page.goto(ownerPage + "line/");
   const today = page.getByRole("region", { name: "นัดวันนี้", exact: true });
-  await today.getByRole("link", { name: "ปฏิทินเดือน", exact: true }).click();
+  const views = page.getByRole("navigation", { name: "มุมมองตารางนัด" });
+  const todayView = views.getByRole("link", { name: "วันนี้", exact: true });
+  const calendarView = views.getByRole("link", { name: "ปฏิทิน", exact: true });
+  const listView = views.getByRole("link", { name: "รายการนัด", exact: true });
+  await expect(todayView).toHaveAttribute("aria-current", "page");
+  await expect(todayView).toHaveCSS("background-color", "rgb(0, 0, 254)");
+  await expect(todayView).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(calendarView).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await calendarView.click();
 
   const month = page.locator("#calendar-month-view");
   const grid = month.getByRole("table", { name: "ธันวาคม 2569" });
@@ -70,6 +78,12 @@ test("the boss can open the web calendar from LINE and resize between narrow and
   await expect(page).toHaveURL(/#calendar-month$/);
   await expect(grid).toBeVisible();
   await expect(today).toBeHidden();
+  await expect(calendarView).toHaveAttribute("aria-current", "page");
+  await expect(todayView).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(todayView).toHaveCSS("color", "rgb(0, 0, 254)");
+  await expect(calendarView).toHaveCSS("background-color", "rgb(0, 0, 254)");
+  await expect(calendarView).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(page.locator("#today-link")).toHaveCount(0);
   await expect(name).toBeHidden();
   await date.click();
   await expect(detail).toContainText("Tomorrow Visitor");
@@ -88,9 +102,10 @@ test("the boss can open the web calendar from LINE and resize between narrow and
   await page.reload();
   await expect(grid).toBeVisible();
   await expect(page.locator("#login")).toHaveCount(0);
-  await page.getByRole("button", { name: "ดูแบบลิสต์", exact: true }).click();
+  await listView.click();
   await expect(page.getByRole("searchbox", { name: "ค้นหาในวาระ" })).toBeVisible();
-  await page.getByRole("link", { name: "นัดวันนี้ของหัวหน้า", exact: true }).click();
+  await expect(listView).toHaveAttribute("aria-current", "page");
+  await todayView.click();
   await expect(today).toBeVisible();
 });
 
@@ -240,9 +255,9 @@ test("staff links open an authenticated day agenda grouped by appointment time",
   await expect(target.getByRole("link", { name: "โทร 0800000000" })).toHaveAttribute("href", "tel:0800000000");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
 
-  await agenda.getByRole("link", { name: "จัดการนัดหมาย" }).click();
+  await agenda.getByRole("link", { name: "รายการนัด", exact: true }).click();
   await expect(page.locator("#calendar")).toContainText("Tomorrow Visitor");
-  await page.getByRole("link", { name: "นัดวันนี้ของหัวหน้า" }).click();
+  await page.getByRole("link", { name: "วันนี้", exact: true }).click();
   await expect(agenda.getByRole("article")).toHaveCount(3);
   await expect(target.getByText("สำนักงาน เอสซี กรุ๊ป")).toBeHidden();
 });
@@ -400,14 +415,14 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   const dateHeadings = dateBands.locator("time");
   const timeline = agenda.getByRole("region", { name: "รายการนัดและช่วงบล็อก" });
   const cards = timeline.getByRole("article");
-  const today = agenda.getByRole("button", { name: "วันนี้" });
+  const today = agenda.getByRole("link", { name: "วันนี้", exact: true });
   const from = agenda.getByLabel("ตั้งแต่วันที่", { exact: true });
   const through = agenda.getByLabel("ถึงวันที่", { exact: true });
   const load = agenda.getByRole("button", { name: "โหลดรายการ" });
   const search = agenda.getByRole("searchbox", { name: "ค้นหาในวาระ" });
   await expect(agenda.getByRole("button", { name: "ช่วงรับนัด", exact: true })).toHaveCount(0);
   await expect(agenda.getByRole("button", { name: "7 วันข้างหน้า", exact: true })).toHaveCount(0);
-  await expect(today).toHaveAttribute("aria-pressed", "false");
+  await expect(today).not.toHaveAttribute("aria-current", "page");
   await expect(dateHeadings).toHaveCount(3);
   await expect(dateHeadings.nth(0)).toHaveAttribute("datetime", "2026-12-07");
   await expect(dateHeadings.nth(2)).toHaveAttribute("datetime", "2026-12-15");
@@ -446,10 +461,9 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   await expect(page.locator("#calendar-period")).toHaveCount(0);
 
   await today.click();
-  await expect(today).toHaveAttribute("aria-pressed", "true");
-  await expect(dateHeadings).toHaveCount(1);
-  await expect(cards).toHaveCount(2);
-  await today.click();
+  const todayPanel = page.getByRole("region", { name: "นัดวันนี้", exact: true });
+  await expect(todayPanel).toBeVisible();
+  await todayPanel.getByRole("link", { name: "รายการนัด", exact: true }).click();
   await expect(dateHeadings).toHaveCount(3);
 
   await expect(through).toHaveValue("2027-01-06");
@@ -459,7 +473,7 @@ test("the agenda shows upcoming days above settings and filters inclusive dates"
   await expect(through).toHaveValue("");
   await expect(dateHeadings).toHaveCount(3);
   await through.press("Enter");
-  await expect(today).toHaveAttribute("aria-pressed", "false");
+  await expect(today).not.toHaveAttribute("aria-current", "page");
   await expect(dateHeadings).toHaveCount(1);
   await expect(through).toHaveValue("2026-12-15");
   await expect(timeline.getByRole("heading", { name: /Later Visitor/ })).toBeVisible();
@@ -507,18 +521,18 @@ test("the month shows highlighted bookings and switches back to the native agend
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);
   const agenda = page.getByRole("region", { name: "ปฏิทินและรายการนัด" });
-  const mode = agenda.getByRole("button", { name: "ปฏิทิน", exact: true });
+  const mode = agenda.getByRole("link", { name: "ปฏิทิน", exact: true });
   const search = agenda.getByRole("searchbox", { name: "ค้นหาในวาระ" });
   const monthView = page.locator("#calendar-month-view");
-  await expect(mode).toHaveCSS("background-color", "rgb(252, 255, 89)");
-  await expect(mode).toHaveCSS("color", "rgb(17, 17, 17)");
+  await expect(mode).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(mode).toHaveCSS("color", "rgb(0, 0, 254)");
   await search.fill("later visitor");
   await mode.click();
   await expect(search).toBeHidden();
   await expect(monthView.getByRole("table", { name: "ธันวาคม 2569" })).toBeVisible();
-  const monthToday = agenda.getByRole("button", { name: "วันนี้", exact: true });
-  const listToggle = agenda.getByRole("button", { name: "ดูแบบลิสต์", exact: true });
-  const [todayBox, toggleBox] = await Promise.all([monthToday.boundingBox(), listToggle.boundingBox()]);
+  const todayView = agenda.getByRole("link", { name: "วันนี้", exact: true });
+  const listToggle = agenda.getByRole("link", { name: "รายการนัด", exact: true });
+  const [todayBox, toggleBox] = await Promise.all([todayView.boundingBox(), mode.boundingBox()]);
   expect(Math.abs(todayBox.y - toggleBox.y)).toBeLessThan(1);
   expect(toggleBox.x).toBeGreaterThan(todayBox.x + todayBox.width);
   await expect(monthView.locator("[data-date='2026-12-01']")).toBeVisible();
@@ -580,11 +594,12 @@ test("the month shows highlighted bookings and switches back to the native agend
   await expect(monthView.getByRole("table", { name: "กุมภาพันธ์ 2571" })).toBeVisible();
   await expect(monthView.locator("[data-date='2028-02-29']")).toBeVisible();
   await expect(monthField).toBeHidden();
-  await monthToday.click();
+  await monthPicker.getByRole("button", { name: "กุมภาพันธ์ 2571", exact: true }).click();
+  await monthPicker.getByRole("button", { name: "เดือนนี้", exact: true }).click();
   await expect(monthView.getByRole("table", { name: "ธันวาคม 2569" })).toBeVisible();
   await expect(today).toHaveAttribute("aria-pressed", "true");
 
-  await agenda.getByRole("button", { name: "ดูแบบลิสต์", exact: true }).click();
+  await listToggle.click();
   await expect(monthView).toBeHidden();
   await expect(search).toHaveValue("later visitor");
   await expect(agenda.locator("iframe")).toHaveCount(0);
@@ -594,7 +609,7 @@ test("the month shows highlighted bookings and switches back to the native agend
   await mode.click();
   await monthView.locator("[data-date='2026-12-15']").click();
   await expect(monthView.locator("[data-date='2026-12-15']")).toHaveAttribute("aria-pressed", "true");
-  await agenda.getByRole("button", { name: "ดูแบบลิสต์", exact: true }).click();
+  await listToggle.click();
   await search.clear();
   await expect(list.getByRole("article")).toHaveCount(1);
   await expect(list.getByRole("heading", { name: /Later Visitor/ })).toBeVisible();
@@ -642,7 +657,8 @@ test("the agenda scrolls after three entries and searches within the loaded date
   await search.fill("tomorrow 8 ธ.ค.");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("Tomorrow Visitor");
-  await page.getByRole("button", { name: "วันนี้", exact: true }).click();
+  await page.getByRole("textbox", { name: "ถึงวันที่", exact: true }).fill("2026-12-07");
+  await page.getByRole("button", { name: "โหลดรายการ", exact: true }).click();
   await expect(results.getByText("ไม่พบรายการที่ตรงกับคำค้น")).toBeVisible();
   await search.clear();
   await expect(cards).toHaveCount(2);
@@ -686,8 +702,10 @@ test("settings stay separate from the agenda and editing a block opens them", as
   await submitLogin(page, credentials.password);
   await expect(agenda).toBeVisible();
   await expect(settings).toBeHidden();
-  await expect(settingsLink).toHaveCSS("background-color", "rgb(255, 171, 72)");
-  await expect(settingsLink).toHaveCSS("color", "rgb(17, 17, 17)");
+  await expect(settingsLink).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(settingsLink.locator("svg path")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "คัดลอกลิงก์", exact: true })).toHaveCSS("background-color", "rgb(0, 0, 254)");
+  await expect(agenda.getByRole("button", { name: "เลื่อนนัด", exact: true }).first()).toHaveCSS("color", "rgb(255, 255, 255)");
   await settingsLink.click();
   await expect(page).toHaveURL(/#settings$/);
   await expect(settingsLink).toHaveAttribute("aria-current", "page");
