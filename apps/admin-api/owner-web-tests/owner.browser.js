@@ -143,22 +143,49 @@ test("staff links open an authenticated day agenda grouped by appointment time",
   await expect(target.getByText("สำนักงาน เอสซี กรุ๊ป")).toBeHidden();
 });
 
-test("an unscheduled day shows its actual status and opens the hours editor", async ({ page }) => {
+test("an unscheduled day can take bookings after saving one-day hours", async ({ page }, testInfo) => {
+  if (testInfo.project.use.isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  let initialSettings;
+  let override;
   let settingsWrites = 0;
   await page.route("**/api/boss-appointments/owner/settings", async route => {
     if (route.request().method() === "PATCH") settingsWrites += 1;
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
-    const settings = await response.json();
-    return route.fulfill({ json: { ...settings, accepting: true, today_availability: "no_schedule" } });
+    initialSettings = { ...await response.json(), accepting: true, today_availability: "no_schedule" };
+    return route.fulfill({ json: initialSettings });
+  });
+  await page.route("**/api/boss-appointments/owner/settings/today-hours", route => {
+    expect(route.request().method()).toBe("PUT");
+    const { date, ...hours } = route.request().postDataJSON();
+    expect(date).toBe(initialSettings.first_date);
+    override = hours;
+    return route.fulfill({ json: { ...initialSettings, today_override: override, today_availability: "open" } });
   });
   await page.goto(ownerPage);
   await submitLogin(page, credentials.password);
-  const status = page.getByRole("button", { name: "วันนี้ไม่มีตารางรับนัด" });
-  await expect(status).toHaveClass(/unavailable/);
-  await expect(page.getByText("กดเพื่อไปตั้งเวลารับนัด")).toBeVisible();
-  await status.click();
-  await expect(page.getByRole("heading", { name: "เวลารับนัดประจำสัปดาห์" })).toBeVisible();
+  await expect(page.locator("#status-help")).toBeVisible();
+  await expect(page.locator("#status-help")).toHaveText("วันนี้ไม่มีตารางรับนัด");
+  await expect(page.locator("#toggle")).toBeHidden();
+  const open = page.getByRole("button", { name: "เปิดรับนัดเฉพาะวันนี้" });
+  const form = page.getByRole("form", { name: "เวลารับนัดเฉพาะวันนี้" });
+  await open.click();
+  await expect(form).toContainText("7 ธันวาคม");
+  await expect(form.getByLabel("เริ่ม")).toBeFocused();
+  await expect(page.locator("#hours-form")).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width);
+  await form.getByLabel("เริ่ม").fill("13:00");
+  await form.getByLabel("สิ้นสุด").fill("16:00");
+  await form.getByRole("button", { name: "บันทึกเวลาเฉพาะวันนี้" }).click();
+  await expect(page.locator("#action-overlay")).toHaveClass(/done/);
+  await expect(page.locator("#toggle")).toHaveText("วันนี้เปิดรับนัด");
+  await expect(page.getByText("เฉพาะวันนี้ 13:00–16:00 น.")).toBeVisible();
+  await expect(form).toBeHidden();
+  expect(override).toEqual({ start: "13:00", end: "16:00" });
+  await page.getByRole("button", { name: "แก้เวลาเฉพาะวันนี้" }).click();
+  await expect(form.getByLabel("เริ่ม")).toHaveValue("13:00");
+  await form.getByRole("button", { name: "ยกเลิก", exact: true }).click();
+  await expect(form).toBeHidden();
   expect(settingsWrites).toBe(0);
 });
 

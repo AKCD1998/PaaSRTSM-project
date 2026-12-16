@@ -47,6 +47,10 @@ const stopEdit = document.querySelector("#stop-edit");
 const toggle = document.querySelector("#toggle");
 const toggleLabel = document.querySelector("#toggle-label");
 const statusHelp = document.querySelector("#status-help");
+const editTodayHours = document.querySelector("#edit-today-hours");
+const todayHoursForm = document.querySelector("#today-hours-form");
+const todayHoursSummary = document.querySelector("#today-hours-summary");
+const todayHoursLabel = document.querySelector("#today-hours-date");
 const shareStatus = document.querySelector("#share-status");
 const bookingUrl = document.querySelector("#booking-link").href;
 const purposeLabels = new Map([
@@ -56,7 +60,9 @@ const purposeLabels = new Map([
 const bookingIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 let accepting = false;
-let todayAvailability;
+let todayHoursDate;
+let todayOverride;
+let editingTodayDate;
 let blockId = "";
 let bookingWindow;
 let activeRange;
@@ -162,19 +168,31 @@ function addPeriod({ weekday = 1, start = "09:00", end = "17:00" } = {}) {
 const availabilityLabels = {
   open: "วันนี้เปิดรับนัด",
   closed: "วันนี้ปิดรับนัด",
-  no_schedule: "วันนี้ไม่มีตารางรับนัด",
   no_slots: "วันนี้ไม่มีเวลาว่าง",
 };
 
 function showAccepting(settings) {
   accepting = settings.accepting;
-  todayAvailability = settings.today_availability;
+  todayHoursDate = settings.first_date;
+  todayOverride = settings.today_override;
+  const todayAvailability = settings.today_availability;
+  const noSchedule = todayAvailability === "no_schedule";
+  toggle.hidden = noSchedule;
   toggle.classList.toggle("closed", todayAvailability === "closed");
   toggle.classList.toggle("unavailable", todayAvailability !== "open" && todayAvailability !== "closed");
   toggleLabel.textContent = availabilityLabels[todayAvailability] ?? "ตรวจสอบเวลารับนัดวันนี้";
-  statusHelp.hidden = todayAvailability !== "no_schedule";
-  if (statusHelp.hidden) toggle.removeAttribute("aria-describedby");
-  else toggle.setAttribute("aria-describedby", statusHelp.id);
+  statusHelp.hidden = !noSchedule;
+  editTodayHours.hidden = !noSchedule && !todayOverride;
+  editTodayHours.classList.toggle("secondary", Boolean(todayOverride));
+  editTodayHours.textContent = todayOverride ? "แก้เวลาเฉพาะวันนี้" : "เปิดรับนัดเฉพาะวันนี้";
+  todayHoursSummary.hidden = !todayOverride;
+  todayHoursSummary.textContent = todayOverride ? `เฉพาะวันนี้ ${todayOverride.start}–${todayOverride.end} น.` : "";
+}
+
+function closeTodayHours() {
+  todayHoursForm.hidden = true;
+  todayHoursForm.reset();
+  editTodayHours.setAttribute("aria-expanded", "false");
 }
 
 function clearBlockEditor() {
@@ -227,12 +245,13 @@ function showLogin() {
   showGoogleStatus();
   hours.replaceChildren();
   clearBlockEditor();
+  closeTodayHours();
 }
 
 async function run(action, success = "") {
   if (busy) return;
   busy = true;
-  login.inert = manage.inert = true;
+  login.inert = manage.inert = ownerSummary.inert = true;
   showNotice();
   showOverlay();
   const started = Date.now();
@@ -250,7 +269,7 @@ async function run(action, success = "") {
     if (error.status === 401 || manage.hidden) showLogin();
     showNotice(error instanceof TypeError ? "เชื่อมต่อระบบนัดหมายไม่ได้ กรุณาลองใหม่" : error.message, true);
   } finally {
-    login.inert = manage.inert = false;
+    login.inert = manage.inert = ownerSummary.inert = false;
     busy = false;
   }
 }
@@ -805,10 +824,6 @@ logout.addEventListener("click", () => run(async () => {
 document.querySelector("#add-hour").addEventListener("click", () => addPeriod());
 stopEdit.addEventListener("click", clearBlockEditor);
 toggle.addEventListener("click", () => {
-  if (todayAvailability === "no_schedule") {
-    settingsLink.click();
-    return;
-  }
   toggle.classList.remove("spinning");
   void toggle.offsetWidth;
   toggle.classList.add("spinning");
@@ -818,6 +833,40 @@ toggle.addEventListener("click", () => {
   }, "บันทึกสถานะแล้ว");
 });
 toggle.addEventListener("animationend", () => toggle.classList.remove("spinning"));
+
+editTodayHours.addEventListener("click", () => {
+  if (!todayHoursForm.hidden) {
+    closeTodayHours();
+    return;
+  }
+  editingTodayDate = todayHoursDate;
+  todayHoursLabel.textContent = thaiDay.format(bangkokDate(editingTodayDate));
+  todayHoursForm.elements.start.value = todayOverride?.start ?? "";
+  todayHoursForm.elements.end.value = todayOverride?.end ?? "";
+  todayHoursForm.hidden = false;
+  editTodayHours.setAttribute("aria-expanded", "true");
+  todayHoursForm.elements.start.focus();
+});
+
+document.querySelector("#cancel-today-hours").addEventListener("click", () => {
+  closeTodayHours();
+  editTodayHours.focus();
+});
+
+todayHoursForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = {
+    date: editingTodayDate,
+    start: todayHoursForm.elements.start.value,
+    end: todayHoursForm.elements.end.value,
+  };
+  await run(async () => {
+    const updated = await owner("/settings/today-hours", { method: "PUT", body });
+    showAccepting(updated);
+    closeTodayHours();
+  }, "เปิดรับนัดเฉพาะวันนี้แล้ว");
+  if (!sessionPanel.hidden && todayHoursForm.hidden) editTodayHours.focus();
+});
 
 document.querySelector("#hours-form").addEventListener("submit", (event) => {
   event.preventDefault();

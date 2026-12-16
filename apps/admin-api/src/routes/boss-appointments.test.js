@@ -70,6 +70,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const todayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/007_scope_accepting_to_today.sql"), "utf8");
   const batchMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/008_add_booking_batches.sql"), "utf8");
   const contactMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/009_add_booking_contact_email.sql"), "utf8");
+  const oneDayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/010_add_today_booking_hours.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -95,6 +96,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(webLineMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(oneDayMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -117,6 +120,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(batchMigration);
   await db.query(contactMigration);
   await db.query(contactMigration);
+  await db.query(oneDayMigration);
+  await db.query(oneDayMigration);
   const { rows: [migratedBooking] } = await db.query(
     "SELECT purposes, batch_id FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
   );
@@ -183,22 +188,55 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const available = (await slots().expect(200)).body;
   assert.deepEqual(available, { times: ["09:00", "09:30", "10:00", "10:30"] });
 
-  const todayHours = { weekday: new Date(today).getUTCDay() || 7, start: "00:00", end: "24:00" };
+  const overrideHours = { start: "00:00", end: "24:00" };
+  const todayHours = { weekday: new Date(today).getUTCDay() || 7, ...overrideHours };
+  const todaySlots = () => api.get(`${base}/slots`).query({ date: todayBooking.date });
+  const overrideToday = (body = {}) => owner("put", "/settings/today-hours")
+    .send({ date: todayBooking.date, ...overrideHours, ...body });
   const enabledToday = await owner("patch", "/settings").send({ weekly_hours: [todayHours, ...weekly_hours] }).expect(200);
-  const bookableToday = (await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200)).body.times;
+  const bookableToday = (await todaySlots().expect(200)).body.times;
   assert.equal(enabledToday.body.today_availability, bookableToday.length ? "open" : "no_slots");
   const wholeDayBlock = await owner("post", "/blocks").send({
     start: `${todayBooking.date}T00:00`, end: `${date}T00:00`,
   }).expect(201);
   assert.equal((await owner("get", "/settings").expect(200)).body.today_availability, "no_slots");
-  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200, { times: [] });
+  await todaySlots().expect(200, { times: [] });
+  await overrideToday().expect(409);
+  assert.equal((await owner("get", "/settings").expect(200)).body.today_override, null);
   await owner("delete", `/blocks/${wholeDayBlock.body.id}`).expect(204);
   const closedToday = await owner("patch", "/settings").send({ accepting: false }).expect(200);
   assert.equal(closedToday.body.today_availability, "closed");
 
   await api.get(`${base}/slots`).query({ date: "2026-02-30" }).expect(400);
   await owner("patch", "/settings").send({ weekly_hours }).expect(200);
-  await api.get(`${base}/slots`).query({ date: todayBooking.date }).expect(403);
+  await todaySlots().expect(403);
+  await api.put(`${base}/owner/settings/today-hours`).send({ date: todayBooking.date, ...overrideHours }).expect(401);
+  await overrideToday({ date }).expect(409);
+  await overrideToday({ start: "10:01", end: "10:30" }).expect(400);
+
+  if (bookableToday.length) {
+    const opened = (await overrideToday().expect(200)).body;
+    assert.equal(opened.today_availability, "open");
+    assert.deepEqual(opened.today_override, overrideHours);
+    assert.deepEqual(opened.weekly_hours, weekly_hours);
+    const { times: specialTimes } = (await todaySlots().expect(200)).body;
+    assert.ok(specialTimes.length > 0);
+    await api.post(`${base}/bookings`).set("X-Forwarded-For", "198.51.100.45, 172.64.0.1")
+      .send({ ...todayBooking, time: specialTimes.at(-1) }).expect(201);
+    assert.deepEqual((await slots().expect(200)).body, available);
+
+    await owner("patch", "/settings").send({ accepting: false }).expect(200);
+    await todaySlots().expect(403);
+    assert.deepEqual((await slots().expect(200)).body, available);
+    await owner("patch", "/settings").send({ accepting: true }).expect(200);
+    assert.ok((await todaySlots().expect(200)).body.times.length > 0);
+
+    await db.query("UPDATE boss_appointments.settings SET today_override_on = $1::date - 1", [todayBooking.date]);
+    await todaySlots().expect(200, { times: [] });
+    assert.equal((await owner("get", "/settings").expect(200)).body.today_availability, "no_schedule");
+    await owner("patch", "/settings").send({ accepting: false }).expect(200);
+  }
+
   assert.deepEqual((await slots().expect(200)).body, available);
   const nextWeek = new Date(today + 8 * 86_400_000).toISOString().slice(0, 10);
   assert.deepEqual((await api.get(`${base}/slots`).query({ date: nextWeek }).expect(200)).body, available);
@@ -769,5 +807,15 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(outgoing.at(-1).to, head);
     assert.match(JSON.stringify(outgoing.at(-1).messages[0].contents.body), /Web Visitor for staff/);
     assert.match(outgoing.at(-1).messages[0].contents.footer.contents[0].action.uri, new RegExp(`${webNotice.booking_id}$`));
+
+    if (bookableToday.length) {
+      const opened = await lineOwner("put", "/settings/today-hours")
+        .set("Origin", origin).set("Cookie", cookie)
+        .send({ date: todayBooking.date, ...overrideHours }).expect(200);
+      assert.equal(opened.body.today_availability, "open");
+      const { times } = (await lineApi.get(`${base}/slots`).query({ date: todayBooking.date }).expect(200)).body;
+      await lineApi.post(`${base}/line/bookings`).set("X-Forwarded-For", "198.51.100.242, 172.64.0.1")
+        .send({ ...payload, date: todayBooking.date, time: times.at(-1), requestId: randomUUID() }).expect(201);
+    }
   });
 });

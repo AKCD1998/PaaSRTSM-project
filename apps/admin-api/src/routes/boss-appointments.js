@@ -128,6 +128,7 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
   owner.param("id", (req, res, next, id) => UUID.test(id) ? next() : notFound(req, res));
   owner.get("/settings", run(async (_req, res) => res.json(await service.settings(true))));
   owner.patch("/settings", requireJson, run(async (req, res) => res.json(await service.updateSettings(req.body))));
+  owner.put("/settings/today-hours", requireJson, run(async (req, res) => res.json(await service.openToday(req.body))));
   owner.get("/calendar", run(async (req, res) => res.json(await service.calendar(req.query.from, req.query.until))));
   owner.post("/bookings/:id/cancel", run(async (req, res) => {
     if (!await service.cancel(req.params.id)) return notFound(req, res);
