@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
   <link rel="stylesheet" href="/boss-appointments/owner/owner.css?v=30">
-  <script defer src="/boss-appointments/owner/owner.js?v=31"></script>
+  <script defer src="/boss-appointments/owner/owner.js?v=32"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -192,6 +192,11 @@
           <h2 id="settings-title">ตั้งค่า</h2>
           <a class="back-to-agenda" href="#appointments">กลับไปตารางนัด</a>
         </div>
+        <details id="test-archive" class="panel" hidden>
+          <summary>ประวัตินัดทดสอบเก่า</summary>
+          <p id="test-archive-status" class="muted" role="status"></p>
+          <ul id="test-archive-items" class="stack"></ul>
+        </details>
         <form id="hours-form" class="panel">
           <h3>เวลารับนัดประจำสัปดาห์</h3>
           <div id="hours" class="stack"></div>

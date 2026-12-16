@@ -55,6 +55,14 @@ Configure `BOSS_APPOINTMENTS_LINE_OWNER_IDS` on the API service with exactly
 two distinct provider user IDs separated by a comma. An absent or malformed
 list disables owner access through LINE. Keep this separate from
 `BOSS_APPOINTMENTS_LINE_ADMIN_IDS`, which selects alert recipients.
+Set BOSS_APPOINTMENTS_LINE_ARCHIVE_ADMIN_ID to one of the approved owner IDs
+to give that LINE account a read-only test-booking archive under Settings.
+The web password and the other LINE owner cannot use GET /owner/test-archive.
+Apply migration 013 on the dedicated appointment database before upgrading.
+Confirmed test rows are archived by an operator by setting test_archived_at and
+canceled_at in one transaction. This releases their slots, preserves history and
+lets the existing Google worker remove the tracked shared events.
+
 Changing the pair or Login channel invalidates existing LINE sessions.
 The password sign-in page retains its own cookie and does not load the SDK.
 

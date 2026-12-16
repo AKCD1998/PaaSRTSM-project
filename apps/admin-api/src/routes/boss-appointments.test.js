@@ -140,6 +140,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   const contactMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/009_add_booking_contact_email.sql"), "utf8");
   const oneDayMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/010_add_today_booking_hours.sql"), "utf8");
   const rescheduleMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/012_add_appointment_rescheduling.sql"), "utf8");
+  const archiveMigration = readFileSync(resolve(__dirname, "../../sql/boss-appointments/013_archive_test_bookings.sql"), "utf8");
   await db.query("CREATE DATABASE boss_appointments_legacy_fixture TEMPLATE template0");
   const otherDbUrl = new URL(target);
   otherDbUrl.pathname = "/boss_appointments_legacy_fixture";
@@ -169,6 +170,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     await otherClient.query("ROLLBACK");
     await assert.rejects(otherClient.query(rescheduleMigration), /requires database boss_appointments/);
     await otherClient.query("ROLLBACK");
+    await assert.rejects(otherClient.query(archiveMigration), /requires database boss_appointments/);
+    await otherClient.query("ROLLBACK");
     const { rows: [legacy] } = await otherClient.query("SELECT to_regnamespace('boss_appointments') AS schema_oid");
     assert.equal(legacy.schema_oid, null);
   } finally {
@@ -195,6 +198,8 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query(oneDayMigration);
   await db.query(rescheduleMigration);
   await db.query(rescheduleMigration);
+  await db.query(archiveMigration);
+  await db.query(archiveMigration);
   const { rows: [migratedBooking] } = await db.query(
     "SELECT purposes, batch_id FROM boss_appointments.bookings WHERE id = $1", [legacyBooking.id],
   );
@@ -449,7 +454,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   await db.query("UPDATE boss_appointments.owner_sessions SET expires_at = now() - interval '1 second'");
   await settingsWith(fresh).expect(401);
 
-  await t.test("LINE owner sessions are scoped to the verified pair and separate from browser sessions", async () => {
+  await t.test("LINE owner sessions are scoped to the verified pair and separate from browser sessions", async archiveTest => {
     const staff = ["a", "b", "c"].map(digit => "U" + digit.repeat(32));
     const access = "fixture-owner-access-token-";
     const makeClient = ids => {
@@ -459,6 +464,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
           BOSS_APPOINTMENTS_LINE_ENABLED: "true", BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID: "2013130047",
           BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN: "fixture-bot", BOSS_APPOINTMENTS_LINE_ADMIN_IDS: staff[0],
           BOSS_APPOINTMENTS_LINE_OWNER_IDS: ids,
+          BOSS_APPOINTMENTS_LINE_ARCHIVE_ADMIN_ID: staff[0],
         }),
         db: legacyDb,
         bossAppointmentsLineFetch: async (url, options) => {
@@ -496,6 +502,16 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     const webCookie = (await signIn()).headers["set-cookie"][0].split(";")[0];
     const settings = (app, key) => app.get(`${base}/owner/settings`).set("Authorization", "LineSession " + key);
     await settings(client, webCookie.split("=")[1]).set("Cookie", webCookie).expect(401);
+    const archivePath = `${base}/owner/test-archive`;
+    await client.get(archivePath).expect(401);
+    await client.get(archivePath).set("Cookie", webCookie).expect(404);
+    const { rows: [archived] } = await db.query(`
+      INSERT INTO boss_appointments.bookings
+        (starts_at, visitor_name, company, phone, canceled_at, test_archived_at)
+      VALUES ($1::date + time '12:00', 'Archive fixture', 'Fixture Company', '0000000000', now(), now())
+      RETURNING id
+    `, [date]);
+    archiveTest.after(() => db.query("DELETE FROM boss_appointments.bookings WHERE id = $1", [archived.id]));
     const rotated = makeClient(staff.slice(1).join(","));
     for (const index of [0, 1]) {
       const response = await attempt({ accessToken: access + index }).expect(200);
@@ -503,7 +519,20 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
       assert.match(response.headers["cache-control"], /no-store/);
       const { session } = response.body;
       assert.match(session, /^[\w-]{43}$/);
-      await settings(client, session).expect(200);
+      const settingsResult = await settings(client, session).expect(200);
+      assert.equal(Boolean(settingsResult.body.can_view_test_archive), index === 0);
+      const header = "LineSession " + session;
+      const calendar = await client.get(`${base}/owner/calendar`).query({ from: date, until })
+        .set("Authorization", header).expect(200);
+      assert.ok(!calendar.body.bookings.some(booking => booking.id === archived.id));
+      const detailsPath = `${base}/owner/bookings/${archived.id}`;
+      await client.get(detailsPath).set("Authorization", header).expect(404);
+      await client.post(detailsPath + "/cancel").set("Authorization", header).set("Origin", origin).expect(404);
+      const archive = await client.get(archivePath).set("Authorization", header).expect(index === 0 ? 200 : 404);
+      if (index === 0) {
+        assert.deepEqual(archive.body.bookings.map(booking => booking.name), ["Archive fixture"]);
+        assert.ok(!Object.hasOwn(archive.body.bookings[0], "phone"));
+      }
       await settings(rotated, session).expect(401);
       await settingsWith("__Secure-sc_boss_owner=" + session).expect(401);
       const write = () => client.patch(`${base}/owner/settings`).set("Authorization", "LineSession " + session);

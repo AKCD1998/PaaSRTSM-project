@@ -9,6 +9,9 @@ const logout = document.querySelector("#logout");
 const ownerHeaderActions = document.querySelector("#owner-header-actions");
 const settingsLink = document.querySelector("#settings-link");
 const settingsPage = document.querySelector("#owner-settings-page");
+const testArchive = document.querySelector("#test-archive");
+const testArchiveStatus = document.querySelector("#test-archive-status");
+const testArchiveItems = document.querySelector("#test-archive-items");
 const agendaPage = document.querySelector("#owner-agenda");
 const agendaHeader = document.querySelector("#agenda-header");
 const todayPage = document.querySelector("#owner-today");
@@ -295,6 +298,10 @@ function showLogin(lineMessage) {
   main.classList.add("login-mode");
   sessionPanel.hidden = true;
   ownerHeaderActions.hidden = true;
+  testArchive.hidden = true;
+  testArchive.open = false;
+  testArchiveItems.replaceChildren();
+  testArchiveStatus.textContent = "";
   showOwnerPage();
   if (lineEntry) showLineGate(lineMessage || "กรุณาเปิดตารางนัดอีกครั้ง", true);
   calendarEvents = [];
@@ -970,6 +977,7 @@ rescheduleForm.addEventListener("submit", async event => {
 
 async function loadOwner() {
   const settings = await owner("/settings");
+  testArchive.hidden = !settings.can_view_test_archive;
   showAccepting(settings);
   hours.replaceChildren();
   settings.weekly_hours.forEach(addPeriod);
@@ -985,6 +993,27 @@ async function loadOwner() {
   showOwnerPage();
   requestAnimationFrame(() => focusBooking(todayTarget));
 }
+
+testArchive.addEventListener("toggle", async () => {
+  if (!testArchive.open || testArchive.hidden) return;
+  testArchiveStatus.textContent = "กำลังโหลดประวัตินัดทดสอบ…";
+  testArchiveItems.replaceChildren();
+  try {
+    const { bookings } = await owner("/test-archive");
+    if (testArchive.hidden) return;
+    testArchiveStatus.textContent = bookings.length ? `${bookings.length} รายการ` : "ไม่มีประวัตินัดทดสอบ";
+    testArchiveItems.replaceChildren(...bookings.map(booking => {
+      const item = document.createElement("li");
+      const purposes = booking.purposes.map(purpose => purposeLabels.get(purpose)).filter(Boolean);
+      item.textContent = [booking.name, booking.company,
+        `${thaiDay.format(bangkokDate(booking.date))} ${booking.start}–${booking.end} น.`,
+        ...purposes].join(" · ");
+      return item;
+    }));
+  } catch {
+    if (!testArchive.hidden) testArchiveStatus.textContent = "โหลดประวัติไม่สำเร็จ กรุณาปิดแล้วเปิดใหม่";
+  }
+});
 
 login.addEventListener("submit", (event) => {
   event.preventDefault();

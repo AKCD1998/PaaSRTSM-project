@@ -19,9 +19,11 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
 
   const service = createBossAppointmentsService(db, google, line);
   const auth = createBossAppointmentsOwnerAuth(db);
-  const { ownerIds = [], loginChannelId } = config.bossAppointmentsLine || {};
+  const { ownerIds = [], loginChannelId, archiveAdminId } = config.bossAppointmentsLine || {};
   // An allowlist or channel change also invalidates outstanding LINE sessions.
   const lineScope = line && ownerIds.length === 2 ? `line:${loginChannelId}:${ownerIds.join(",")}:` : null;
+  const archiveScope = lineScope && ownerIds.includes(archiveAdminId)
+    ? `${lineScope}archive:${archiveAdminId}:` : null;
   const ownerDigest = createHash("sha256").update(token).digest();
   const router = express.Router();
   const owner = express.Router();
@@ -110,7 +112,8 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
       const userId = await line.verifyAccessToken(accessToken);
       if (!userId) return unauthorized(req, res);
       if (!ownerIds.includes(userId)) return res.status(403).json({ error: "บัญชี LINE นี้ไม่มีสิทธิ์จัดการนัด" });
-      const session = await auth.createSession(lineScope, 60 * 60_000);
+      const scope = archiveScope && userId === archiveAdminId ? archiveScope : lineScope;
+      const session = await auth.createSession(scope, 60 * 60_000);
       return res.json({ session });
     }));
   // LINE sessions are held by the open page only. Never fall back to a web cookie.
@@ -118,8 +121,12 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
     const authorization = req.get("Authorization") || "";
     if (!/^LineSession\b/i.test(authorization)) return next();
     const session = /^LineSession ([\w-]{43})$/i.exec(authorization)?.[1];
-    if (!lineScope || !session || !(await auth.hasSession(session, lineScope))) return unauthorized(req, res);
+    if (!lineScope || !session) return unauthorized(req, res);
+    const canViewArchive = Boolean(archiveScope && await auth.hasSession(session, archiveScope));
+    if (!canViewArchive && !await auth.hasSession(session, lineScope)) return unauthorized(req, res);
     req.lineOwnerSession = session;
+    req.lineOwnerScope = canViewArchive ? archiveScope : lineScope;
+    req.canViewTestArchive = canViewArchive;
     return next();
   }));
   owner.post("/auth/setup", requireOwnerOrigin, (req, res, next) =>
@@ -140,7 +147,7 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
   }));
   owner.post("/auth/logout", requireOwnerOrigin, run(async (req, res) => {
     if (req.lineOwnerSession) {
-      await auth.logout(req.lineOwnerSession, lineScope);
+      await auth.logout(req.lineOwnerSession, req.lineOwnerScope);
       return res.sendStatus(204);
     }
     await auth.logout(req.cookies[SESSION_COOKIE]);
@@ -155,7 +162,14 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
     return unauthorized(req, res);
   }));
   owner.param("id", (req, res, next, id) => UUID.test(id) ? next() : notFound(req, res));
-  owner.get("/settings", run(async (_req, res) => res.json(await service.settings(true))));
+  owner.get("/settings", run(async (req, res) => res.json({
+    ...await service.settings(true),
+    ...(req.canViewTestArchive && { can_view_test_archive: true }),
+  })));
+  owner.get("/test-archive", run(async (req, res) => {
+    if (!req.canViewTestArchive) return notFound(req, res);
+    return res.json({ bookings: await service.testBookingArchive() });
+  }));
   owner.patch("/settings", requireJson, run(async (req, res) => res.json(await service.updateSettings(req.body))));
   owner.put("/settings/today-hours", requireJson, run(async (req, res) => res.json(await service.openToday(req.body))));
   owner.get("/calendar", run(async (req, res) => res.json(await service.calendar(req.query.from, req.query.until))));
