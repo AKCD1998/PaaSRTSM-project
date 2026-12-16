@@ -46,6 +46,26 @@ served from the API origin so its HttpOnly cookie works on phones without
 cross-site cookies. Sessions expire seven days after login and logout revokes
 the current session. Passwords and session tokens are stored as hashes.
 
+The two staff Rich Menus open a separate LIFF app on the same LINE Login
+channel. The endpoint is `https://paasrtsm-project.onrender.com/boss-appointments/owner/line/`
+with the `profile` scope. The default view opens today's schedule and
+`?view=agenda` opens the management list. Both have the same owner actions.
+
+Configure `BOSS_APPOINTMENTS_LINE_OWNER_IDS` on the API service with exactly
+two distinct provider user IDs separated by a comma. An absent or malformed
+list disables owner access through LINE. Keep this separate from
+`BOSS_APPOINTMENTS_LINE_ADMIN_IDS`, which selects alert recipients.
+Changing the pair or Login channel invalidates existing LINE sessions.
+The password sign-in page retains its own cookie and does not load the SDK.
+
+The LIFF page exchanges its access token with `POST /owner/auth/line` over
+HTTPS. The API verifies the channel, lifetime and profile scope with LINE
+and checks the returned profile ID against the configured pair. The page
+keeps the resulting one-hour session in memory and sends it as
+`Authorization: LineSession <session>` without web cookies. Logout revokes
+the session. Reopening the LIFF app verifies LINE again. No schema change
+is needed.
+
 Only the authenticated owner can access settings and the calendar. Mutations
 using a cookie require the owner site's origin. The one-time setup endpoint
 uses the existing owner token. Until setup is complete, the old owner page can
@@ -55,6 +75,7 @@ change the calendar.
 | Request | Body or response |
 | --- | --- |
 | `POST /owner/auth/setup` | One-time setup takes `{ username, password }` and the existing owner bearer token. |
+| `POST /owner/auth/line` | Accepts only `{ accessToken }` from the owner origin and returns `{ session }` for authorized accounts. |
 | `POST /owner/auth/login` | `{ username, password }`; issues a seven-day session cookie. |
 | `POST /owner/auth/logout` | Revokes the current session and clears the cookie. |
 | `GET /owner/settings` | `accepting` for today in Bangkok, `first_date`, `last_date`, `timezone`, and `weekly_hours`. |

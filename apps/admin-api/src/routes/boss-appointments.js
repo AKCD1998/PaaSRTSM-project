@@ -19,6 +19,9 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
 
   const service = createBossAppointmentsService(db, google, line);
   const auth = createBossAppointmentsOwnerAuth(db);
+  const { ownerIds = [], loginChannelId } = config.bossAppointmentsLine || {};
+  // An allowlist or channel change also invalidates outstanding LINE sessions.
+  const lineScope = line && ownerIds.length === 2 ? `line:${loginChannelId}:${ownerIds.join(",")}:` : null;
   const ownerDigest = createHash("sha256").update(token).digest();
   const router = express.Router();
   const owner = express.Router();
@@ -97,6 +100,28 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
   const unauthorized = (_req, res) => res.status(401).json({ error: "Unauthorized" });
 
   owner.use(cookieParser());
+  owner.post("/auth/line", requireOwnerOrigin, requireJson,
+    rateLimit("owner-line-login-ip", "ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอ 1 นาที"),
+    run(async (req, res) => {
+      if (!lineScope) return notFound(req, res);
+      const { accessToken } = req.body || {};
+      if (typeof accessToken !== "string" || accessToken.length < 20 || accessToken.length > 6000 ||
+          !LINE_BEARER.test(accessToken) || Object.keys(req.body).length !== 1) return unauthorized(req, res);
+      const userId = await line.verifyAccessToken(accessToken);
+      if (!userId) return unauthorized(req, res);
+      if (!ownerIds.includes(userId)) return res.status(403).json({ error: "บัญชี LINE นี้ไม่มีสิทธิ์จัดการนัด" });
+      const session = await auth.createSession(lineScope, 60 * 60_000);
+      return res.json({ session });
+    }));
+  // LINE sessions are held by the open page only. Never fall back to a web cookie.
+  owner.use(run(async (req, res, next) => {
+    const authorization = req.get("Authorization") || "";
+    if (!/^LineSession\b/i.test(authorization)) return next();
+    const session = /^LineSession ([\w-]{43})$/i.exec(authorization)?.[1];
+    if (!lineScope || !session || !(await auth.hasSession(session, lineScope))) return unauthorized(req, res);
+    req.lineOwnerSession = session;
+    return next();
+  }));
   owner.post("/auth/setup", requireOwnerOrigin, (req, res, next) =>
     validBootstrapToken(req) ? next() : unauthorized(req, res), requireJson, run(async (req, res) => {
     if (await auth.hasOwner()) throw new AppointmentError(409, "ตั้งบัญชีหัวหน้าแล้ว");
@@ -114,11 +139,15 @@ function createBossAppointmentsRouter({ config, db, google, line }) {
     return res.cookie(SESSION_COOKIE, session, cookie).sendStatus(204);
   }));
   owner.post("/auth/logout", requireOwnerOrigin, run(async (req, res) => {
+    if (req.lineOwnerSession) {
+      await auth.logout(req.lineOwnerSession, lineScope);
+      return res.sendStatus(204);
+    }
     await auth.logout(req.cookies[SESSION_COOKIE]);
     return res.clearCookie(SESSION_COOKIE, cookieOptions).sendStatus(204);
   }));
   owner.use(run(async (req, res, next) => {
-    if (await auth.hasSession(req.cookies[SESSION_COOKIE])) {
+    if (req.lineOwnerSession || await auth.hasSession(req.cookies[SESSION_COOKIE])) {
       return req.method === "GET" || req.method === "HEAD" ? next() : requireOwnerOrigin(req, res, next);
     }
     // Preserve the existing owner until the new account has been set up.

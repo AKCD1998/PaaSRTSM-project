@@ -14,6 +14,20 @@ const { calendarFixture } = require("./boss-appointments-google.fixture");
 const databaseUrl = process.env.BOSS_APPOINTMENTS_TEST_DATABASE_URL;
 const base = "/api/boss-appointments";
 
+test("LINE owner access requires exactly two distinct configured accounts, never notification recipients", () => {
+  const first = "U" + "a".repeat(32);
+  const other = "U" + "b".repeat(32);
+  const third = "U" + "c".repeat(32);
+  const ids = value => loadConfig({
+    BOSS_APPOINTMENTS_LINE_ADMIN_IDS: first,
+    BOSS_APPOINTMENTS_LINE_OWNER_IDS: value,
+  }).bossAppointmentsLine.ownerIds;
+  for (const bad of [undefined, "", first, `${first},${first}`, `${first},?`, `${first},${other},${third}`]) {
+    assert.deepEqual(ids(bad), []);
+  }
+  assert.deepEqual(ids(`${first}, ${other}`), [first, other]);
+});
+
 test("the static site has browser access only to the appointment API", async () => {
   const db = { query: () => assert.fail("CORS requests should not use the database") };
   const api = request(createApp({ config: loadConfig({}), db }).app);
@@ -380,6 +394,73 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
   assert.ok(stored.seconds_left > 604790 && stored.seconds_left <= 604800);
   await db.query("UPDATE boss_appointments.owner_sessions SET expires_at = now() - interval '1 second'");
   await settingsWith(fresh).expect(401);
+
+  await t.test("LINE owner sessions are scoped to the verified pair and separate from browser sessions", async () => {
+    const staff = ["a", "b", "c"].map(digit => "U" + digit.repeat(32));
+    const access = "fixture-owner-access-token-";
+    const makeClient = ids => {
+      const service = createApp({
+        config: loadConfig({
+          BOSS_APPOINTMENTS_OWNER_TOKEN: token, BOSS_APPOINTMENTS_DATABASE_URL: runtimeUrl.href,
+          BOSS_APPOINTMENTS_LINE_ENABLED: "true", BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID: "2013130047",
+          BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN: "fixture-bot", BOSS_APPOINTMENTS_LINE_ADMIN_IDS: staff[0],
+          BOSS_APPOINTMENTS_LINE_OWNER_IDS: ids,
+        }),
+        db: legacyDb,
+        bossAppointmentsLineFetch: async (url, options) => {
+          const target = new URL(url);
+          if (target.pathname === "/oauth2/v2.1/verify") {
+            const input = target.searchParams.get("access_token");
+            if (!input.startsWith(access)) return new Response(null, { status: 400 });
+            return Response.json({
+              client_id: input.endsWith("wrong") ? "111111" : "2013130047",
+              expires_in: input.endsWith("expired") ? 0 : 3600,
+              scope: input.endsWith("scope") ? "openid" : "profile",
+            });
+          }
+          assert.equal(target.pathname, "/v2/profile");
+          return Response.json({ userId: staff[Number(options.headers.Authorization.slice(-1))] });
+        },
+      });
+      t.after(() => service.bossAppointmentsDb.end());
+      return request(service.app);
+    };
+    const client = makeClient(staff.slice(0, 2).join(","));
+    const attempt = (payload, source = origin) => client.post(`${base}/owner/auth/line`)
+      .set("Origin", source).send(payload);
+    await client.get("/boss-appointments/owner/line/").expect(200, /id="line-gate"/)
+      .expect("Content-Security-Policy", /static\.line-scdn\.net\/liff/);
+    await client.get("/boss-appointments/owner/").expect("Content-Security-Policy", /script-src 'self';/);
+    await auth("line").send({ accessToken: access + "0" }).expect(404);
+    await attempt({ userId: staff[0] }).expect(401);
+    await attempt({ accessToken: access + "0" }, "https://sc-boss-appointments.onrender.com").expect(403);
+    for (const suffix of ["wrong", "expired", "scope"]) {
+      await attempt({ accessToken: access + suffix }).expect(401);
+    }
+    await attempt({ accessToken: access + "2", userId: staff[0] }).expect(401);
+    await attempt({ accessToken: access + "2" }).expect(403);
+    const webCookie = (await signIn()).headers["set-cookie"][0].split(";")[0];
+    const settings = (app, key) => app.get(`${base}/owner/settings`).set("Authorization", "LineSession " + key);
+    await settings(client, webCookie.split("=")[1]).set("Cookie", webCookie).expect(401);
+    const rotated = makeClient(staff.slice(1).join(","));
+    for (const index of [0, 1]) {
+      const response = await attempt({ accessToken: access + index }).expect(200);
+      assert.equal(response.headers["set-cookie"], undefined);
+      assert.match(response.headers["cache-control"], /no-store/);
+      const { session } = response.body;
+      assert.match(session, /^[\w-]{43}$/);
+      await settings(client, session).expect(200);
+      await settings(rotated, session).expect(401);
+      await settingsWith("__Secure-sc_boss_owner=" + session).expect(401);
+      const write = () => client.patch(`${base}/owner/settings`).set("Authorization", "LineSession " + session);
+      await write().send({ accepting: false }).expect(403);
+      await write().set("Origin", origin).send({ accepting: false }).expect(200);
+      await client.post(`${base}/owner/auth/logout`).set("Origin", origin)
+        .set("Authorization", "LineSession " + session).expect(204);
+      await settings(client, session).expect(401);
+      await settingsWith(webCookie).expect(200);
+    }
+  });
 
   await t.test("Google uses the dedicated transactional outbox and never changes public availability", async () => {
     // The disabled app can run before the new migration exists.

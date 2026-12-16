@@ -86,12 +86,59 @@ let rescheduling;
 let slotRequest = 0;
 let requestedSlotDate;
 let savingReschedule = false;
+const lineEntry = /^\/boss-appointments\/owner\/line\/?$/i.test(location.pathname);
+const lineGate = document.querySelector("#line-gate");
+const lineStatus = document.querySelector("#line-status");
+const lineRetry = document.querySelector("#line-retry");
+let lineSession;
+
+function showLineGate(message, retry = false) {
+  lineSession = undefined;
+  lineStatus.textContent = message;
+  lineRetry.hidden = !retry;
+  lineGate.hidden = false;
+  ownerSummary.hidden = true;
+}
+
+async function enterFromLine() {
+  // Keep the third-party SDK off the username/password entry page.
+  login.remove();
+  showLineGate("กำลังตรวจสอบบัญชี LINE…");
+  try {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://static.line-scdn.net/liff/edge/2/sdk.js";
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.append(script);
+    });
+    await window.liff.init({ liffId: "2013130047-iim7y4Qm" });
+    if (!window.liff.isInClient()) return showLineGate("กรุณาเปิดจากแอป LINE บนมือถือ");
+    const accessToken = window.liff.isLoggedIn() && window.liff.getAccessToken();
+    if (!accessToken) return showLineGate("กรุณาปิดแล้วเปิดตารางนัดจาก LINE อีกครั้ง", true);
+    const { session } = await owner("/auth/line", { method: "POST", body: { accessToken } });
+    if (!/^[\w-]{43}$/.test(session)) throw new Error();
+    lineSession = session;
+    // Only read LIFF parameters after init has restored the requested view.
+    const agenda = new URLSearchParams(location.search).get("view") === "agenda";
+    history.replaceState(null, "", location.pathname + (agenda ? "#appointments" : "#today"));
+    lineGate.hidden = true;
+  } catch (error) {
+    if (error.status === 403) return showLineGate("บัญชี LINE นี้ไม่มีสิทธิ์จัดการนัด");
+    return showLineGate("ตรวจสอบบัญชี LINE ไม่สำเร็จ กรุณาลองอีกครั้ง", true);
+  }
+  await run(loadOwner);
+}
 
 async function owner(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
+  if (lineEntry && path !== "/auth/line") {
+    if (!lineSession) throw Object.assign(new Error("กรุณาเปิดตารางนัดอีกครั้ง"), { status: 401 });
+    headers.Authorization = `LineSession ${lineSession}`;
+  }
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(`/api/boss-appointments/owner${path}`, {
-    method, headers, cache: "no-store", credentials: "same-origin", redirect: "error",
+    method, headers, cache: "no-store", credentials: lineEntry ? "omit" : "same-origin", redirect: "error",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return null;
@@ -227,15 +274,16 @@ function showOwnerPage(scroll = false) {
   if (scroll && changed) window.scrollTo(0, 0);
 }
 
-function showLogin() {
+function showLogin(lineMessage) {
   login.elements.password.value = "";
-  loginTitle.after(notice);
-  login.hidden = false;
+  if (!lineEntry) loginTitle.after(notice);
+  login.hidden = lineEntry;
   manage.hidden = true;
   main.classList.add("login-mode");
   sessionPanel.hidden = true;
   ownerHeaderActions.hidden = true;
   showOwnerPage();
+  if (lineEntry) showLineGate(lineMessage || "กรุณาเปิดตารางนัดอีกครั้ง", true);
   calendarEvents = [];
   calendarSearch.value = "";
   calendarResults.textContent = "";
@@ -931,7 +979,8 @@ login.addEventListener("submit", (event) => {
 
 logout.addEventListener("click", () => run(async () => {
   await owner("/auth/logout", { method: "POST" });
-  showLogin();
+  showLogin("ออกจากระบบแล้ว");
+  if (lineEntry) return;
   login.inert = false;
   login.elements.username.focus();
 }, "ออกจากระบบแล้ว"));
@@ -1120,11 +1169,20 @@ window.addEventListener("hashchange", async () => {
   }
 });
 
-run(async () => {
-  try {
-    await loadOwner();
-  } catch (error) {
-    if (error.status !== 401) throw error;
-    showLogin();
-  }
-});
+if (lineEntry) {
+  notice.hidden = true;
+  lineRetry.addEventListener("click", () => location.reload());
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+  });
+  enterFromLine();
+} else {
+  run(async () => {
+    try {
+      await loadOwner();
+    } catch (error) {
+      if (error.status !== 401) throw error;
+      showLogin();
+    }
+  });
+}

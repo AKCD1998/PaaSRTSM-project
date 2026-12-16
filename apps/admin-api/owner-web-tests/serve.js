@@ -9,6 +9,7 @@ const cookieName = "fixture_owner";
 const cookieScope = `Path=${api}; HttpOnly; SameSite=Strict`;
 const files = {
   "": ["index.html", "text/html"],
+  "line/": ["index.html", "text/html"],
   "owner.js": ["owner.js", "text/javascript"],
   "owner.css": ["owner.css", "text/css"],
   "setup.html": ["setup.html", "text/html"],
@@ -28,6 +29,14 @@ async function body(req) {
 async function handleApi(req, res, pathname) {
   const route = `${req.method} ${pathname.slice(api.length)}`;
   const cookie = req.headers.cookie?.match(/(?:^|; )fixture_owner=([^;]+)/)?.[1];
+  const lineKey = req.headers.authorization?.match(/^LineSession ([\w-]{43})$/)?.[1];
+  if (route === "POST /auth/line") {
+    const { accessToken } = await body(req);
+    if (cookie || accessToken !== "approved-fixture") return json(res, 403, { error: "Forbidden" });
+    const session = randomUUID().replaceAll("-", "") + "123456789ab";
+    sessions.set(session, { accepting: true });
+    return json(res, 200, { session });
+  }
   if (route === "POST /auth/login") {
     const { username, password } = await body(req);
     if (username !== "boss-fixture" || password !== "fixture-password") {
@@ -38,10 +47,14 @@ async function handleApi(req, res, pathname) {
     return res.writeHead(204, { "Set-Cookie": `${cookieName}=${id}; ${cookieScope}; Max-Age=604800` }).end();
   }
   if (route === "POST /auth/logout") {
+    if (lineKey) {
+      sessions.delete(lineKey);
+      return res.writeHead(204).end();
+    }
     sessions.delete(cookie);
     return res.writeHead(204, { "Set-Cookie": `${cookieName}=; ${cookieScope}; Max-Age=0` }).end();
   }
-  const session = sessions.get(cookie);
+  const session = sessions.get(lineKey || cookie);
   if (!session) return json(res, 401, { error: "Unauthorized" });
   if (route === "GET /calendar") {
     const query = new URL(req.url, "http://127.0.0.1").searchParams;
