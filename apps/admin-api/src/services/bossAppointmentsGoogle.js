@@ -35,6 +35,10 @@ function hasContact(event, email) {
   return Boolean(email && event.attendees?.some(guest => guest.email?.toLowerCase() === email.toLowerCase()));
 }
 
+function matchesTimes(event, job) {
+  return ["start", "end"].every(key => Date.parse(event[key]?.dateTime) === Date.parse(`${job[key]}:00+07:00`));
+}
+
 const cancelUpdate = `
   desired_present = false, revision = revision + 1, attempts = 0,
   state = 'pending', next_attempt_at = statement_timestamp(), last_error = NULL
@@ -85,6 +89,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       return true;
     }
 
+    let inserted = false;
     if (!event) {
       // Persist intent before the request. A concurrent cancellation invalidates this revision.
       const begun = await client.query(`
@@ -94,6 +99,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       if (!begun.rowCount) return false;
       try {
         event = await provider.insert(job);
+        inserted = true;
       } catch (error) {
         if (error.status !== 409) throw error;
         event = await provider.find(job);
@@ -104,6 +110,13 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       throw new CalendarProviderError("ownership_conflict");
     }
     await client.query(`UPDATE ${outbox} SET insert_confirmed = true WHERE booking_id = $1`, [job.booking_id]);
+    if (!inserted && !matchesTimes(event, job)) {
+      if (typeof event.etag !== "string" || !event.etag) throw new CalendarProviderError("invalid_response");
+      event = await provider.reschedule(job, event, hasContact(event, job.contact_email));
+      if (!matchesBooking(event, job) || event.status === "cancelled" || !matchesTimes(event, job)) {
+        throw new CalendarProviderError("invalid_response");
+      }
+    }
     if (job.contact_email && !hasContact(event, job.contact_email)) {
       if (typeof event.etag !== "string" || !event.etag) throw new CalendarProviderError("invalid_response");
       await provider.invite(job, event);
@@ -170,7 +183,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       `, [bookingId, config.writeCalendarId, eventId]);
     },
 
-    async enqueueInvite(client, bookingId) {
+    async enqueueUpdate(client, bookingId) {
       const eventId = `scboss${bookingId.replace(/-/g, "")}`;
       await client.query(`
         INSERT INTO ${outbox} (booking_id, calendar_id, event_id)

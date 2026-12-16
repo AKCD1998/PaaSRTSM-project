@@ -60,7 +60,11 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
   const calendarPath = (id) => `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events`;
   const writePath = calendarPath(config.writeCalendarId);
   const eventPath = (job) => `${writePath}/${encodeURIComponent(job.event_id)}`;
-  const eventFields = "id,status,etag,extendedProperties,attendees(email,optional,resource,responseStatus,additionalGuests,comment)";
+  const eventFields = "id,status,etag,start,end,extendedProperties,attendees(email,optional,resource,responseStatus,additionalGuests,comment)";
+  const bookingTimes = (job) => ({
+    start: { dateTime: `${job.start}:00+07:00`, timeZone: TIME_ZONE },
+    end: { dateTime: `${job.end}:00+07:00`, timeZone: TIME_ZONE },
+  });
 
   async function request(url, options) {
     try {
@@ -147,10 +151,16 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
           id: job.event_id,
           summary: "นัดพบหัวหน้า",
           visibility: "private",
-          start: { dateTime: `${job.start}:00+07:00`, timeZone: TIME_ZONE },
-          end: { dateTime: `${job.end}:00+07:00`, timeZone: TIME_ZONE },
+          ...bookingTimes(job),
           extendedProperties: { private: { scBossBookingId: job.booking_id } },
         }),
+      });
+    },
+
+    async reschedule(job, event, notifyGuest) {
+      return api(`${eventPath(job)}?sendUpdates=${notifyGuest ? "all" : "none"}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": event.etag },
+        body: JSON.stringify(bookingTimes(job)),
       });
     },
 

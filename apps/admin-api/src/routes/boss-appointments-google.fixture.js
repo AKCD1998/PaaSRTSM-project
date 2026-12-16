@@ -8,8 +8,8 @@ function calendarFixture({ date, until }) {
   const events = new Map();
   const fixture = {
     writeCalendar, readCalendar, events, hiddenEvents: new Set(), calls: 0, tokenRefreshes: 0,
-    inserts: 0, deletes: 0, invites: 0, cancellations: 0, providerStatus: 0,
-    failAfterInsert: false, failAfterInvite: false, paged: false,
+    inserts: 0, deletes: 0, invites: 0, moves: 0, cancellations: 0, providerStatus: 0,
+    failAfterInsert: false, failAfterInvite: false, failAfterMove: false, paged: false,
   };
   const send = (payload, status = 200) => Response.json(payload, { status });
   let insertion;
@@ -60,8 +60,21 @@ function calendarFixture({ date, until }) {
       const event = events.get(id);
       assert.equal(calendarId, writeCalendar);
       assert.equal(options.headers["If-Match"], event.etag);
+      const changes = JSON.parse(options.body);
+      if (changes.start) {
+        assert.deepEqual(Object.keys(changes).sort(), ["end", "start"]);
+        assert.equal(url.searchParams.get("sendUpdates"), event.attendees?.length ? "all" : "none");
+        const updated = { ...event, ...changes, etag: '"moved"' };
+        events.set(id, updated);
+        fixture.moves += 1;
+        if (fixture.failAfterMove) {
+          fixture.failAfterMove = false;
+          throw new Error("lost reschedule response");
+        }
+        return send(updated);
+      }
       assert.equal(url.searchParams.get("sendUpdates"), "all");
-      const updated = { ...event, ...JSON.parse(options.body), etag: '"invited"' };
+      const updated = { ...event, ...changes, etag: '"invited"' };
       events.set(id, updated);
       fixture.invites += 1;
       if (fixture.failAfterInvite) {

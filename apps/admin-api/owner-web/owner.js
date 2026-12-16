@@ -42,6 +42,13 @@ const monthDayTitle = document.querySelector("#month-day-title");
 const monthDayEvents = document.querySelector("#month-day-events");
 const googleSyncStatus = document.querySelector("#google-sync-status");
 const blockForm = document.querySelector("#block-form");
+const rescheduleDialog = document.querySelector("#reschedule-dialog");
+const rescheduleForm = document.querySelector("#reschedule-form");
+const rescheduleDate = rescheduleForm.elements.date;
+const rescheduleTime = rescheduleForm.elements.time;
+const rescheduleSave = rescheduleForm.querySelector('button[type="submit"]');
+const rescheduleStatus = document.querySelector("#reschedule-status");
+const closeReschedule = document.querySelector("#close-reschedule");
 const blockTitle = document.querySelector("#block-title");
 const stopEdit = document.querySelector("#stop-edit");
 const toggle = document.querySelector("#toggle");
@@ -75,6 +82,10 @@ let calendarEvents = [];
 let busy = false;
 let noticeTimer = 0;
 let overlayTimer = 0;
+let rescheduling;
+let slotRequest = 0;
+let requestedSlotDate;
+let savingReschedule = false;
 
 async function owner(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
@@ -378,6 +389,7 @@ function calendarEvent(item, blocked) {
   const side = document.createElement("div");
   side.className = "event-side";
   side.append(
+    calendarButton("เลื่อนนัด", () => openReschedule(item), "secondary"),
     calendarButton("ยกเลิกนัด", () => {
       if (!window.confirm("ยกเลิกนัดนี้หรือไม่?")) return;
       run(async () => {
@@ -471,7 +483,7 @@ function todayBooking(item) {
   const phone = document.createElement("p");
   phone.textContent = `โทร ${item.phone}`;
   details.append(summary, location, phone);
-  actions.append(details, callLink(item.phone));
+  actions.append(details, calendarButton("เลื่อนนัด", () => openReschedule(item), "secondary"), callLink(item.phone));
   card.append(actions);
   return card;
 }
@@ -481,11 +493,24 @@ async function loadTodayAgenda(today) {
   const date = document.createElement("input");
   date.type = "date";
   date.value = params.get("date") ?? "";
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(date.value) && date.value.slice(0, 4) !== "9999" ? date.value : today;
+  let day = /^\d{4}-\d{2}-\d{2}$/.test(date.value) && date.value.slice(0, 4) !== "9999" ? date.value : today;
   const requested = params.get("booking");
   const bookingId = bookingIdPattern.test(requested ?? "") ? requested.toLowerCase() : "";
-  const query = new URLSearchParams({ from: day, until: addDateDays(day, 1) });
-  const { bookings } = await owner(`/calendar?${query}`);
+  const loadBookings = async (selectedDay) => {
+    const query = new URLSearchParams({ from: selectedDay, until: addDateDays(selectedDay, 1) });
+    return (await owner(`/calendar?${query}`)).bookings;
+  };
+  let bookings = await loadBookings(day);
+  if (bookingId && !bookings.some(item => item.id === bookingId)) {
+    const booking = await owner(`/bookings/${bookingId}`).catch(error => {
+      if (error.status !== 404) throw error;
+      return null;
+    });
+    if (booking && booking.start.slice(0, 10) !== day) {
+      day = booking.start.slice(0, 10);
+      bookings = await loadBookings(day);
+    }
+  }
   const now = Date.now();
   const slots = new Map();
   for (const booking of bookings) {
@@ -778,6 +803,95 @@ async function refreshCalendar() {
   ]);
   showAccepting(settings);
 }
+
+function setRescheduleStatus(message, error = false) {
+  rescheduleStatus.textContent = message;
+  rescheduleStatus.hidden = !message;
+  rescheduleStatus.classList.toggle("reschedule-error", error);
+}
+
+async function loadRescheduleSlots() {
+  const day = rescheduleDate.value;
+  if (day === requestedSlotDate) return;
+  requestedSlotDate = day;
+  const request = ++slotRequest;
+  rescheduleTime.replaceChildren(new Option("เลือกเวลาใหม่", ""));
+  rescheduleSave.disabled = rescheduleTime.disabled = true;
+  if (!day || !rescheduleDate.validity.valid) {
+    setRescheduleStatus("");
+    return;
+  }
+  setRescheduleStatus("กำลังโหลดเวลาว่าง");
+  try {
+    const { times } = await owner(`/bookings/${rescheduling.id}/slots?date=${day}`);
+    if (request !== slotRequest || !rescheduleDialog.open) return;
+    const available = times.filter(time => `${day}T${time}` !== rescheduling.start);
+    rescheduleTime.append(...available.map(time => new Option(time, time)));
+    rescheduleTime.disabled = !available.length;
+    setRescheduleStatus(available.length ? "" : "ไม่มีเวลาอื่นให้เลือกในวันนี้");
+  } catch (error) {
+    if (request === slotRequest && rescheduleDialog.open) {
+      requestedSlotDate = undefined;
+      setRescheduleStatus(error.message, true);
+    }
+  }
+}
+
+function openReschedule(item) {
+  rescheduling = item;
+  requestedSlotDate = undefined;
+  const day = item.start.slice(0, 10);
+  rescheduleDate.min = bookingWindow.from;
+  rescheduleDate.max = bookingWindow.through;
+  rescheduleDate.value = day >= bookingWindow.from && day <= bookingWindow.through ? day : bookingWindow.from;
+  document.querySelector("#reschedule-current").textContent =
+    `${item.name} · ${item.company} · เดิม ${thaiDay.format(bangkokDate(day))} ${eventTime(item.start, item.end)}`;
+  rescheduleDialog.showModal();
+  rescheduleDate.focus();
+  loadRescheduleSlots();
+}
+
+rescheduleDate.addEventListener("input", loadRescheduleSlots);
+rescheduleDate.addEventListener("change", loadRescheduleSlots);
+rescheduleTime.addEventListener("change", () => { rescheduleSave.disabled = !rescheduleTime.value; });
+closeReschedule.addEventListener("click", () => rescheduleDialog.close());
+rescheduleDialog.addEventListener("cancel", event => {
+  if (savingReschedule) event.preventDefault();
+});
+rescheduleForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (savingReschedule || rescheduleSave.disabled) return;
+  const id = rescheduling.id;
+  const date = rescheduleDate.value;
+  const time = rescheduleTime.value;
+  const expectedStart = rescheduling.start;
+  savingReschedule = true;
+  closeReschedule.disabled = rescheduleDate.disabled = rescheduleTime.disabled = rescheduleSave.disabled = true;
+  setRescheduleStatus("กำลังบันทึกเวลาใหม่");
+  try {
+    await owner(`/bookings/${id}/reschedule`, { method: "POST", body: { date, time, expectedStart } });
+  } catch (error) {
+    setRescheduleStatus(error.message, true);
+    return;
+  } finally {
+    savingReschedule = false;
+    closeReschedule.disabled = rescheduleDate.disabled = rescheduleTime.disabled = rescheduleSave.disabled = false;
+  }
+  rescheduleDialog.close();
+  let target;
+  await run(async () => {
+    if (isTodayPage()) {
+      history.replaceState(null, "", `#today?date=${date}&booking=${id}`);
+      target = await loadTodayAgenda(bookingWindow.from);
+    } else if (!calendarMonthView.hidden) {
+      await loadMonth(`${date.slice(0, 7)}-01`, date);
+    } else {
+      const range = activeRange.from <= date && date <= activeRange.through ? activeRange : { from: date, through: date };
+      await loadCalendar(range, date);
+    }
+  }, "เลื่อนนัดแล้ว");
+  focusBooking(target);
+});
 
 async function loadOwner() {
   const settings = await owner("/settings");
