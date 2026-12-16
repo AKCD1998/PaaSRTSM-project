@@ -703,7 +703,10 @@ test("settings stay separate from the agenda and editing a block opens them", as
   await expect(agenda).toBeVisible();
   await expect(settings).toBeHidden();
   await expect(settingsLink).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await expect(settingsLink.locator("svg path")).toHaveCount(2);
+  const settingsIcon = settingsLink.locator("svg");
+  await expect(settingsIcon.locator("path")).toHaveCount(1);
+  await expect(settingsIcon).toHaveCSS("width", "32px");
+  await expect(settingsIcon).toHaveCSS("height", "32px");
   await expect(page.getByRole("button", { name: "คัดลอกลิงก์", exact: true })).toHaveCSS("background-color", "rgb(0, 0, 254)");
   await expect(agenda.getByRole("button", { name: "เลื่อนนัด", exact: true }).first()).toHaveCSS("color", "rgb(255, 255, 255)");
   await settingsLink.click();
