@@ -1,6 +1,35 @@
 "use strict";
 
 const TIME_ZONE = "Asia/Bangkok";
+const office = "สำนักงาน เอสซี กรุ๊ป";
+const purposeLabels = new Map([
+  ["invoice_submission", "วางบิล (บัญชี)"],
+  ["product_presentation", "เสนอสินค้า (จัดซื้อ)"],
+]);
+
+// The opt-in is scoped to one reviewed calendar. No contact fields go into the text.
+function bookingDetails(config, job) {
+  if (!config.detailsCalendarId || config.detailsCalendarId !== config.writeCalendarId ||
+      job.calendar_id !== config.writeCalendarId || !job.company || !job.visitor_name) return null;
+  const reasons = (job.purposes || []).map(key => purposeLabels.get(key)).filter(Boolean);
+  const reason = reasons.join(" และ ") || "ไม่ระบุ";
+  // Calendar descriptions support HTML. Keep visitor-supplied text literal.
+  const plain = value => value.replace(/[<>\p{C}]/gu, " ").replace(/\s+/g, " ").trim();
+  const company = plain(job.company);
+  const visitor = plain(job.visitor_name);
+  const description = [
+    "นัดพบคุณทรงพล",
+    `บริษัท · ${company}`,
+    `ผู้แทน · ${visitor}`,
+    `จุดประสงค์ · ${reason}`,
+  ].join("\n");
+  return {
+    summary: [company, visitor, ...reasons].join(" · "),
+    description: description.replace(/&/g, "&amp;"),
+    location: office,
+    visibility: "default",
+  };
+}
 const formatBangkok = new Intl.DateTimeFormat("sv-SE", {
   timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -60,7 +89,7 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
   const calendarPath = (id) => `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events`;
   const writePath = calendarPath(config.writeCalendarId);
   const eventPath = (job) => `${writePath}/${encodeURIComponent(job.event_id)}`;
-  const eventFields = "id,status,etag,start,end,extendedProperties,attendees(email,optional,resource,responseStatus,additionalGuests,comment)";
+  const eventFields = "id,status,etag,start,end,summary,description,location,visibility,extendedProperties,attendeesOmitted,attendees(email,optional,resource,responseStatus,additionalGuests,comment)";
   const bookingTimes = (job) => ({
     start: { dateTime: `${job.start}:00+07:00`, timeZone: TIME_ZONE },
     end: { dateTime: `${job.end}:00+07:00`, timeZone: TIME_ZONE },
@@ -149,8 +178,7 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: job.event_id,
-          summary: "นัดพบหัวหน้า",
-          visibility: "private",
+          ...(bookingDetails(config, job) || { summary: "นัดพบหัวหน้า", visibility: "private" }),
           ...bookingTimes(job),
           extendedProperties: { private: { scBossBookingId: job.booking_id } },
         }),
@@ -160,6 +188,11 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
     async reschedule(job, event, notifyGuest) {
       const previousStart = event.start?.dateTime;
       const changes = bookingTimes(job);
+      // Upgrade legacy entries during a move only if no unexpected guests would see the details.
+      if (event.visibility === "private" && event.summary === "นัดพบหัวหน้า" && !event.attendeesOmitted &&
+          !event.attendees?.some(guest => !job.contact_email || guest.email?.toLowerCase() !== job.contact_email.toLowerCase())) {
+        Object.assign(changes, bookingDetails(config, job));
+      }
       if (Number.isFinite(Date.parse(previousStart))) {
         changes.extendedProperties = {
           private: {
@@ -179,7 +212,7 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
       return api(`${eventPath(job)}?sendUpdates=all`, {
         method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": event.etag },
         body: JSON.stringify({
-          location: "สำนักงาน เอสซี กรุ๊ป",
+          location: office,
           attendees: [...(event.attendees ?? []), { email: job.contact_email }],
           guestsCanInviteOthers: false,
           guestsCanSeeOtherGuests: false,
@@ -227,4 +260,4 @@ function createBossAppointmentsGoogleClient(config, fetchImpl = global.fetch) {
   };
 }
 
-module.exports = { CalendarProviderError, createBossAppointmentsGoogleClient };
+module.exports = { CalendarProviderError, createBossAppointmentsGoogleClient, bookingDetails };

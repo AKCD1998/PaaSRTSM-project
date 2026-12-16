@@ -10,9 +10,46 @@ const request = require("supertest");
 const { loadConfig } = require("../config");
 const { createApp } = require("../server");
 const { calendarFixture } = require("./boss-appointments-google.fixture");
+const { createBossAppointmentsGoogleClient } = require("../services/bossAppointmentsGoogleClient");
 
 const databaseUrl = process.env.BOSS_APPOINTMENTS_TEST_DATABASE_URL;
 const base = "/api/boss-appointments";
+
+test("only the approved calendar receives booking details, with no visitor contact fields", async () => {
+  const mock = calendarFixture({});
+  const client = detailsCalendarId => createBossAppointmentsGoogleClient({
+    writeCalendarId: mock.writeCalendar, detailsCalendarId,
+  }, mock.fetch);
+  const job = {
+    calendar_id: mock.writeCalendar, booking_id: randomUUID(), event_id: "event1",
+    company: "เอ & บี", visitor_name: "คุณทดสอบ", phone: "0800000000", contact_email: "person@example.test",
+    purposes: [], start: "2026-12-16T10:30", end: "2026-12-16T11:00",
+  };
+  const privateEvent = await client(mock.readCalendar).insert(job);
+  assert.equal(privateEvent.visibility, "private");
+  assert.equal(privateEvent.summary, "นัดพบหัวหน้า");
+  assert.equal(privateEvent.description, undefined);
+  const event = await client(mock.writeCalendar).insert({ ...job, event_id: "event2" });
+  assert.equal(event.visibility, "default");
+  assert.equal(event.summary, "เอ & บี · คุณทดสอบ");
+  assert.match(event.description, /เอ &amp; บี/);
+  assert.match(event.description, /จุดประสงค์ · ไม่ระบุ/);
+  assert.ok(!JSON.stringify(event).includes(job.phone));
+  assert.ok(!JSON.stringify(event).includes(job.contact_email));
+  assert.equal(event.attendees, undefined);
+
+  const move = { ...job, start: "2026-12-17T10:30", end: "2026-12-17T11:00" };
+  const upgraded = await client(mock.writeCalendar).reschedule(move, privateEvent, false);
+  assert.equal(upgraded.summary, event.summary);
+  assert.equal(upgraded.visibility, "default");
+  assert.equal(upgraded.extendedProperties.private.scBossBookingId, job.booking_id);
+  const foreignGuest = { ...privateEvent, attendees: [{ email: "unrelated@example.test" }] };
+  mock.unexpectedGuest = true;
+  mock.events.set(job.event_id, foreignGuest);
+  const restricted = await client(mock.writeCalendar).reschedule(move, foreignGuest, false);
+  assert.equal(restricted.visibility, "private");
+  assert.equal(restricted.description, undefined);
+});
 
 test("LINE owner access requires exactly two distinct configured accounts, never notification recipients", () => {
   const first = "U" + "a".repeat(32);
@@ -516,6 +553,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(mock.inserts, 1, "a lost response discovers the existing event");
     const [written] = mock.events.values();
     assert.equal(written.summary, "นัดพบหัวหน้า");
+    assert.equal(written.visibility, "private");
     assert.equal(written.start.dateTime, `${date}T09:00:00+07:00`);
     assert.equal(written.end.timeZone, "Asia/Bangkok");
     assert.ok(!JSON.stringify(written).includes(booking.phone));
@@ -668,6 +706,7 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
         BOSS_APPOINTMENTS_GOOGLE_REFRESH_TOKEN: "fixture-refresh",
         BOSS_APPOINTMENTS_GOOGLE_READ_CALENDAR_IDS: inviteCalendar.writeCalendar,
         BOSS_APPOINTMENTS_GOOGLE_WRITE_CALENDAR_ID: inviteCalendar.writeCalendar,
+        BOSS_APPOINTMENTS_GOOGLE_DETAILS_CALENDAR_ID: inviteCalendar.writeCalendar,
         TRUST_PROXY: "true",
       }),
       db: legacyDb,
@@ -872,7 +911,11 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.deepEqual(event.attendees, [{ email: address }]);
     assert.equal(event.guestsCanSeeOtherGuests, false);
     assert.equal(event.guestsCanInviteOthers, false);
-    assert.equal(event.visibility, "private");
+    assert.equal(event.visibility, "default");
+    assert.equal(event.summary, "บริษัททดสอบ · ผู้แทนทดสอบ · วางบิล (บัญชี) · เสนอสินค้า (จัดซื้อ)");
+    assert.match(event.description, /วางบิล \(บัญชี\) และ เสนอสินค้า \(จัดซื้อ\)/);
+    assert.equal(event.location, "สำนักงาน เอสซี กรุ๊ป");
+    assert.ok(!event.description.includes(address));
     assert.equal(JSON.stringify(event).includes(booking.phone), false);
 
     const slotsPath = `/bookings/${upcoming.id}/slots?date=${date}`;
@@ -899,6 +942,9 @@ test("appointment API on disposable Postgres", { skip: !databaseUrl }, async (t)
     assert.equal(inviteCalendar.moves, 1, "a lost response never sends a second change");
     assert.equal(updatedEvent.start.dateTime, `${date}T12:30:00+07:00`);
     assert.deepEqual(updatedEvent.attendees, event.attendees);
+    assert.equal(updatedEvent.visibility, "default");
+    assert.equal(updatedEvent.summary, event.summary);
+    assert.equal(updatedEvent.description, event.description);
 
     await db.query("UPDATE boss_appointments.line_outbox SET next_attempt_at = 'infinity' WHERE state = 'pending'");
     const firstChange = outgoing.length;
