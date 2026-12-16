@@ -17,6 +17,7 @@ function parseBossAppointmentsGoogleConfig(env) {
     refreshToken: env.BOSS_APPOINTMENTS_GOOGLE_REFRESH_TOKEN || "",
     readCalendarIds,
     writeCalendarId: String(env.BOSS_APPOINTMENTS_GOOGLE_WRITE_CALENDAR_ID || "").trim(),
+    detailsCalendarId: String(env.BOSS_APPOINTMENTS_GOOGLE_DETAILS_CALENDAR_ID || "").trim(),
   };
 }
 
@@ -141,7 +142,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
       `);
       const { rows: [job] } = await client.query(`
         WITH next_job AS (
-          SELECT o.booking_id, b.contact_email,
+          SELECT o.booking_id, b.contact_email, b.company, b.visitor_name, b.purposes,
                  to_char(b.starts_at, 'YYYY-MM-DD"T"HH24:MI') AS start,
                  to_char(b.starts_at + interval '30 minutes', 'YYYY-MM-DD"T"HH24:MI') AS end
           FROM ${outbox} o JOIN boss_appointments.bookings b ON b.id = o.booking_id
@@ -151,7 +152,7 @@ function createBossAppointmentsGoogle({ db, config, fetchImpl }) {
         )
         UPDATE ${outbox} o SET attempts = o.attempts + 1
         FROM next_job j WHERE o.booking_id = j.booking_id
-        RETURNING o.*, j.start, j.end, j.contact_email
+        RETURNING o.*, j.start, j.end, j.contact_email, j.company, j.visitor_name, j.purposes
       `);
       if (!job) return false;
       try {
