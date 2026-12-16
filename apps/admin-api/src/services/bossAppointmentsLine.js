@@ -12,7 +12,11 @@ function purposeText(keys) {
 }
 
 function parseBossAppointmentsLineConfig(env) {
+  // Owner access is independent of who receives staff notifications.
+  const owners = String(env.BOSS_APPOINTMENTS_LINE_OWNER_IDS || "").split(",").map(id => id.trim());
   return {
+    ownerIds: owners.length === 2 && owners[0] !== owners[1] && owners.every(id => LINE_USER.test(id))
+      ? owners : [],
     enabled: env.BOSS_APPOINTMENTS_LINE_ENABLED === "true",
     loginChannelId: String(env.BOSS_APPOINTMENTS_LINE_LOGIN_CHANNEL_ID || "").trim(),
     accessToken: String(env.BOSS_APPOINTMENTS_LINE_ACCESS_TOKEN || "").trim(),

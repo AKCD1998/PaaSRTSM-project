@@ -239,15 +239,24 @@ function createApp(overrides = {}) {
   });
   if (bossAppointments) {
     app.use("/api/boss-appointments", bossAppointments);
-    app.use("/boss-appointments/owner", express.static(path.join(__dirname, "../owner-web"), {
-      setHeaders(res, file) {
-        res.setHeader("Cache-Control", "no-store");
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Referrer-Policy", "no-referrer");
-        const calendarFrame = path.basename(file) === "index.html" ? "; frame-src https://calendar.google.com" : "";
-        res.setHeader("Content-Security-Policy",
-          `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'${calendarFrame}`);
-      },
+    const ownerWeb = path.join(__dirname, "../owner-web");
+    function ownerHeaders(res, file, liff = false) {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      const calendarFrame = path.basename(file) === "index.html" ? "; frame-src https://calendar.google.com" : "";
+      const scripts = liff ? " https://static.line-scdn.net/liff/edge/2/" : "";
+      const connections = liff ? " https://api.line.me https://access.line.me https://liff.line.me https://liffsdk.line-scdn.net/xlt/" : "";
+      res.setHeader("Content-Security-Policy",
+        `default-src 'none'; style-src 'self'; script-src 'self'${scripts}; connect-src 'self'${connections}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'${calendarFrame}`);
+    }
+    app.get("/boss-appointments/owner/line/", (_req, res) => {
+      const file = path.join(ownerWeb, "index.html");
+      ownerHeaders(res, file, true);
+      res.sendFile(file);
+    });
+    app.use("/boss-appointments/owner", express.static(ownerWeb, {
+      setHeaders: (res, file) => ownerHeaders(res, file),
     }));
   }
   app.use("/api/stock-count-jobs", createStockCountJobsRouter({ config, db }));

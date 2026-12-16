@@ -15,6 +15,71 @@ async function submitLogin(page, password) {
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
 }
 
+const lineSdk = "https://static.line-scdn.net/liff/edge/2/sdk.js";
+async function mockLine(page, token, inClient = true) {
+  await page.route(lineSdk, route => route.fulfill({
+    contentType: "text/javascript",
+    body: `window.liff = {
+      init: async ({ liffId }) => {
+        if (liffId !== "2013130047-iim7y4Qm") throw new Error();
+        const state = new URLSearchParams(location.search).get("liff.state");
+        if (state) history.replaceState(null, "", state);
+      },
+      isInClient: () => ${inClient}, isLoggedIn: () => true,
+      getAccessToken: () => ${JSON.stringify(token)}
+    }`,
+  }));
+}
+
+test("both staff menu views authenticate from LINE without a password or persistent browser login", async ({ page, context }) => {
+  await mockLine(page, "approved-fixture");
+  const urls = [];
+  page.on("request", req => urls.push(req.url()));
+  await page.goto(ownerPage + "line/");
+  await expect(page.locator("#owner-today")).toBeVisible();
+  await expect(page.locator("#today-agenda")).toContainText("Fixture Visitor");
+  await expect(page.locator("#login")).toHaveCount(0);
+  await page.locator("#settings-link").click();
+  await expect(page.locator("#owner-settings-page")).toBeVisible();
+  await page.goto(ownerPage + "line/?liff.state=" + encodeURIComponent("?view=agenda"));
+  await expect(page.locator("#owner-agenda")).toBeVisible();
+  await page.locator("#toggle").click();
+  await expect(page.locator("#toggle")).toContainText("วันนี้ปิดรับนัด");
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  expect((await context.cookies()).some(cookie => cookie.name === "fixture_owner")).toBe(false);
+  expect(urls.some(url => url.includes("approved-fixture") || url.includes("/auth/login"))).toBe(false);
+  await page.locator("#logout").click();
+  await expect(page.locator("#line-status")).toHaveText("ออกจากระบบแล้ว");
+  await expect(page.locator("#manage")).toBeHidden();
+  await page.goto(ownerPage);
+  await expect(page.getByLabel("รหัสผ่าน")).toBeVisible();
+});
+
+test("a forwarded menu URL never inherits the browser password session", async ({ page }) => {
+  await page.goto(ownerPage);
+  await submitLogin(page, credentials.password);
+  await expect(page.locator("#manage")).toBeVisible();
+  await mockLine(page, "ordinary-fixture");
+  const calls = [];
+  page.on("request", req => {
+    if (req.url().includes("/api/")) calls.push(new URL(req.url()).pathname.split("/").pop());
+  });
+  await page.goto(ownerPage + "line/?view=agenda");
+  await expect(page.locator("#line-status")).toContainText("ไม่มีสิทธิ์");
+  await expect(page.locator("#manage")).toBeHidden();
+  await expect(page.locator("#login")).toHaveCount(0);
+  expect(calls).toEqual(["line"]);
+  await page.goto(ownerPage);
+  await expect(page.locator("#manage")).toBeVisible();
+});
+
+test("outside LINE the dedicated URL shows instructions and does not start an owner session", async ({ page }) => {
+  await mockLine(page, "approved-fixture", false);
+  await page.goto(ownerPage + "line/");
+  await expect(page.locator("#line-status")).toContainText("เปิดจากแอป LINE");
+  await expect(page.locator("#manage")).toBeHidden();
+});
+
 test("the sign-in form and sharing actions fit without overlap", async ({ page }, testInfo) => {
   const isMobile = testInfo.project.use.isMobile;
   if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
