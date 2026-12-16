@@ -60,7 +60,7 @@ const purposeLabels = new Map([
 const bookingIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 let accepting = false;
-let todayDate;
+let todayHoursDate;
 let todayOverride;
 let editingTodayDate;
 let blockId = "";
@@ -173,7 +173,7 @@ const availabilityLabels = {
 
 function showAccepting(settings) {
   accepting = settings.accepting;
-  todayDate = settings.first_date;
+  todayHoursDate = settings.first_date;
   todayOverride = settings.today_override;
   const todayAvailability = settings.today_availability;
   const noSchedule = todayAvailability === "no_schedule";
@@ -839,7 +839,7 @@ editTodayHours.addEventListener("click", () => {
     closeTodayHours();
     return;
   }
-  editingTodayDate = todayDate;
+  editingTodayDate = todayHoursDate;
   todayHoursLabel.textContent = thaiDay.format(bangkokDate(editingTodayDate));
   todayHoursForm.elements.start.value = todayOverride?.start ?? "";
   todayHoursForm.elements.end.value = todayOverride?.end ?? "";
