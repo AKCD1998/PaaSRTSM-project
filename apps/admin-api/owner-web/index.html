@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>จัดการนัดพบหัวหน้า</title>
-  <link rel="stylesheet" href="/boss-appointments/owner/owner.css?v=28">
-  <script defer src="/boss-appointments/owner/owner.js?v=30"></script>
+  <link rel="stylesheet" href="/boss-appointments/owner/owner.css?v=29">
+  <script defer src="/boss-appointments/owner/owner.js?v=31"></script>
 </head>
 <body class="owner-page">
   <main>
@@ -32,7 +32,12 @@
         </h1>
         <div id="owner-header-actions" class="row owner-header-actions" hidden>
           <button id="logout" class="ghost" type="button">ออกจากระบบ</button>
-          <a id="settings-link" class="settings-link" href="#settings">ตั้งค่า</a>
+          <a id="settings-link" class="settings-link" href="#settings" aria-label="ตั้งค่า" title="ตั้งค่า">
+            <svg viewBox="0 0 36 24" aria-hidden="true" focusable="false">
+              <path fill="currentColor" transform="translate(-1 1) scale(.92)" d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.24-1.12.55-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.39 1.04.7 1.62.94l.36 2.54c.04.24.25.42.5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.58-.24 1.12-.55 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/>
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(17 3) scale(.77)" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 8l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 8-7.9l-3.9 3.7Z"/>
+            </svg>
+          </a>
         </div>
       </header>
       <section id="line-gate" class="panel" aria-labelledby="line-status" hidden>
@@ -91,29 +96,24 @@
     </div>
     <div id="manage" hidden>
       <section id="owner-today" class="panel" aria-labelledby="today-title" hidden>
-        <div class="section-head">
+        <div id="today-header" class="section-head">
           <div>
             <h2 id="today-title">นัดวันนี้</h2>
             <p id="today-date" class="muted"></p>
           </div>
-          <nav class="row today-navigation" aria-label="มุมมองตารางนัด">
-            <a class="today-calendar-link" href="#calendar-month">ปฏิทินเดือน</a>
-            <a href="#appointments">จัดการนัดหมาย</a>
-          </nav>
         </div>
         <p id="today-results" class="muted" role="status" hidden></p>
         <div id="today-agenda" class="stack"></div>
       </section>
       <section id="owner-agenda" class="panel" aria-labelledby="calendar-title">
-        <div class="section-head">
+        <div id="agenda-header" class="section-head">
           <h2 id="calendar-title" tabindex="-1">ปฏิทินและรายการนัด</h2>
-          <div class="row agenda-actions">
-            <button id="calendar-today" type="button" aria-pressed="false">วันนี้</button>
-            <button id="month-today" type="button" hidden>วันนี้</button>
-            <button id="calendar-mode" type="button" aria-controls="calendar-month-view agenda-list-view">ปฏิทิน</button>
-          </div>
+          <nav id="owner-views" class="row owner-views" aria-label="มุมมองตารางนัด">
+            <a href="#today">วันนี้</a>
+            <a href="#calendar-month">ปฏิทิน</a>
+            <a href="#appointments">รายการนัด</a>
+          </nav>
         </div>
-        <a id="today-link" href="#today">นัดวันนี้ของหัวหน้า</a>
         <p id="google-sync-status" class="muted" role="status" hidden></p>
         <div id="agenda-list-view" class="agenda-view">
           <form id="calendar-form" class="calendar-filter" novalidate>
@@ -163,6 +163,7 @@
                   <input name="year" type="number" inputmode="numeric" min="1544" max="10541" required>
                 </label>
                 <button type="submit">ไปยังเดือน</button>
+                <button id="month-today" type="button">เดือนนี้</button>
               </form>
             </div>
             <button id="month-next" class="secondary" type="button" aria-label="เดือนถัดไป">›</button>
