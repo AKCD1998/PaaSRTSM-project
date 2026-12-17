@@ -5,6 +5,7 @@ const XLSX = require("xlsx");
 const { createHash, randomUUID, timingSafeEqual } = require("node:crypto");
 const { xlsxType, qtyPattern, headers } = require("./stock-count-jobs");
 const { categories, title, formatWorkbook, formatPdf } = require("../services/stock-count-documents-004");
+const { registerIssuedWorkbooks } = require("./stock-count-issued-workbooks");
 
 const makeScope = branch => ({ branch, warehouse: "001", event: "2026-12" });
 const sha256 = value => createHash("sha256").update(value).digest("hex");
@@ -230,6 +231,8 @@ function createStockCountBranchRouter({
         confirmedAt: approved.rows[0].confirmed_at, correctedRows: corrections.length });
     }));
   }
+  registerIssuedWorkbooks(router, { db, scope, authorize: submit, snapshotForRun: getSnapshot });
+
   router.get("/snapshot/:runId", submit, wrap(async (req, res) => {
     if (!runPattern.test(req.params.runId)) return res.sendStatus(400);
     const snapshot = await getSnapshot(req.params.runId);

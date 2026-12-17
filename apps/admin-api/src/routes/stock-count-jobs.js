@@ -3,6 +3,7 @@
 const express = require("express");
 const XLSX = require("xlsx");
 const { createHash, randomUUID, timingSafeEqual } = require("node:crypto");
+const { registerIssuedWorkbooks } = require("./stock-count-issued-workbooks");
 
 const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -115,6 +116,14 @@ function createStockCountJobsRouter({ config, db }) {
   }
 
   const submitAccess = authorize(submitSecret);
+  registerIssuedWorkbooks(router, {
+    db, scope, authorize: submitAccess,
+    snapshotForRun: async runId => (await db.query(
+      "SELECT sync_run_id::text,captured_at,rows FROM ingest.stock_count_snapshots " +
+      "WHERE sync_run_id=$1 AND branch_code=$2 AND warehouse_code=$3",
+      [runId, scope.branch, scope.warehouse],
+    )).rows[0],
+  });
   const receiverAccess = authorize(receiverSecret);
   const readJson = express.json({ limit: "64kb" });
   router.param("id", (req, res, next, id) => uuidPattern.test(id) ? next() : res.status(400).json({ error: "Invalid job ID" }));
