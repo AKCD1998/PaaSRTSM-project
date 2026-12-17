@@ -4,6 +4,7 @@ const express = require("express");
 const { createHash } = require("node:crypto");
 const XLSX = require("xlsx");
 const { categories } = require("../services/stock-count-documents-004");
+const { principal } = require("../auth/automation-read");
 
 const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const runIdPattern = /^[1-9]\d{0,17}$/;
@@ -67,6 +68,8 @@ function validateWorkbook(bytes, snapshot, scope, category, edition, pageRows) {
 
 function registerIssuedWorkbooks(router, { db, scope, authorize, snapshotForRun }) {
   const scoped = [scope.branch, scope.warehouse];
+  const authorizeRead = (req, res, next) =>
+    req[principal]?.isAutomationRead ? next() : authorize(req, res, next);
   router.post("/issued-workbooks", authorize, express.raw({ type, limit: "4mb" }), wrap(async (req, res) => {
     const { runId, category, edition } = req.query;
     const pageHeader = req.get("X-Stock-Count-Page-Rows") || "";
@@ -103,7 +106,7 @@ function registerIssuedWorkbooks(router, { db, scope, authorize, snapshotForRun 
     return res.json(existing);
   }));
 
-  router.get("/issued-workbooks", authorize, wrap(async (req, res) => {
+  router.get("/issued-workbooks", authorizeRead, wrap(async (req, res) => {
     const { category, edition, cutoff, pages, rows } = req.query;
     if (typeof category !== "string" || !Object.hasOwn(categories, category) || !validEdition(edition) ||
         typeof cutoff !== "string" || !cutoffPattern.test(cutoff) || !Number.isFinite(Date.parse(cutoff)) ||
@@ -120,7 +123,7 @@ function registerIssuedWorkbooks(router, { db, scope, authorize, snapshotForRun 
     return result.rows.length ? res.json(result.rows[0]) : res.sendStatus(404);
   }));
 
-  router.get("/issued-workbooks/:sha", authorize, wrap(async (req, res) => {
+  router.get("/issued-workbooks/:sha", authorizeRead, wrap(async (req, res) => {
     const { sha } = req.params;
     if (!shaPattern.test(sha)) return res.sendStatus(400);
     const result = await db.query(

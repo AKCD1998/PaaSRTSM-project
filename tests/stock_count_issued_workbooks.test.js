@@ -6,6 +6,8 @@ const express = require("express");
 const XLSX = require("xlsx");
 const request = require("supertest");
 const { registerIssuedWorkbooks } = require("../apps/admin-api/src/routes/stock-count-issued-workbooks");
+const { matchRead } = require("../apps/admin-api/src/auth/automation-read-catalog");
+const { principal } = require("../apps/admin-api/src/auth/automation-read");
 
 const cutoff = "2026-12-15T21:14:25+07:00";
 const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -32,6 +34,10 @@ function workbook(frozen = 6, h = null) {
 
 test("issued copies round-trip byte-for-byte; reject changed F, count results and ambiguous scans", async () => {
   const app = express();
+  app.use((req, _res, next) => {
+    if (req.get("X-Test-Automation-Key") === "reader") req[principal] = { isAutomationRead: true };
+    next();
+  });
   let saved;
   let ambiguous = false;
   const db = { query: async (sql, args) => {
@@ -73,6 +79,11 @@ test("issued copies round-trip byte-for-byte; reject changed F, count results an
       res.on("end", () => done(null, Buffer.concat(chunks)));
     }).expect(200);
   assert.deepEqual(response.body, bytes);
+  assert.equal(matchRead("GET", "/api/stock-count-jobs-001/issued-workbooks/" + hash).area, "inventory");
+  assert.equal(matchRead("POST", "/api/stock-count-jobs-001/issued-workbooks"), null);
+  assert.equal(matchRead("GET", "/api/stock-count-jobs-001/snapshot/2632"), null);
+  await http.get(root + "/" + hash).set("X-Test-Automation-Key", "reader").expect(200);
+  await http.post(root).set("X-Test-Automation-Key", "reader").expect(401);
   ambiguous = true;
   await lookup().expect(409);
 });
