@@ -12,7 +12,7 @@ const reads = {
     "/api/admin/stock-recommendations/:branch/:code", "/api/stock-check", "/api/stock-lots/review-queue",
     "/api/stock-lots/products/:code", "/api/stock-lots/events/:uuid", "/api/stock-lots/events/:uuid/reviews",
     "/admin/shopee004/stock-exceptions", "/admin/shopee004/stock-reconciliation",
-    ...["stock-count-jobs", "stock-count-jobs-001", "stock-count-jobs-003", "stock-count-jobs-004"]
+    ...["stock-count-jobs", "stock-count-jobs-001", "stock-count-jobs-003", "stock-count-jobs-004", "stock-count-jobs-005"]
       .flatMap(router => [`/api/${router}/issued-workbooks`, `/api/${router}/issued-workbooks/:digest`]),
   ],
   sales: [

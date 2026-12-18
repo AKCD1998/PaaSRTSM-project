@@ -47,7 +47,7 @@ const { createAdaSyncRouter } = require("./routes/sync-ada");
 const { createSyncRouter } = require("./routes/sync");
 const { createBranchStockRouter } = require("./routes/branch-stock");
 const { createStockCountUploadRouter, createStockCountReadRouter } = require("./routes/stock-count-snapshots");
-const { createStockCount001Router, createStockCount003Router, createStockCount004Router } = require("./routes/stock-count-jobs-004");
+const { createStockCount001Router, createStockCount003Router, createStockCount004Router, createStockCount005Router } = require("./routes/stock-count-jobs-004");
 const { createStockCountJobsRouter } = require("./routes/stock-count-jobs");
 const { createStoreClose005Router, createStoreClose004Router, createStoreClose003Router, createStoreClose001Router } = require("./routes/store-close-jobs-005");
 const { automationReadGate, createReadKeyManagement, discovery } = require("./auth/automation-read");
@@ -224,6 +224,7 @@ function createApp(overrides = {}) {
     db, uploadKey: config.stockCount003RetailUploadKey, branchCode: "003", machine: "POSSRV",
   }));
   app.use("/api/stock-count-jobs-004", createStockCount004Router({ config, db }));
+  app.use("/api/stock-count-jobs-005", createStockCount005Router({ config, db }));
   app.use("/api/sync/stock-count-snapshots-004", createStockCountUploadRouter({
     db, uploadKey: config.stockCount004RetailUploadKey, branchCode: "004", machine: "SERVER004",
   }));

@@ -27,6 +27,9 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
   const countSubmit = "test-only-003-stock-count-submit";
   const countReceiver = "test-only-003-stock-count-receiver";
   const uploadKey = "test-only-003-stock-count-upload-key";
+  const submit005 = "test-only-005-stock-count-submit";
+  const receiver005 = "test-only-005-stock-count-receiver";
+  const upload005 = "test-only-005-stock-count-upload-key";
   const otherBranch = "test-only-004-store-close-submit";
   const config = loadConfig({
     NODE_ENV: "test", DATABASE_URL: fixtureUrl,
@@ -34,6 +37,8 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
     STORE_CLOSE_003_ENABLE_APPLY: "true", STORE_CLOSE_004_SUBMIT_KEY: otherBranch,
     STOCK_COUNT_003_JOB_SUBMIT_KEY: countSubmit, STOCK_COUNT_003_JOB_RECEIVER_KEY: countReceiver,
     STOCK_COUNT_003_RETAIL_UPLOAD_KEY: uploadKey, STOCK_COUNT_003_ENABLE_APPLY: "true",
+    STOCK_COUNT_005_JOB_SUBMIT_KEY: submit005, STOCK_COUNT_005_JOB_RECEIVER_KEY: receiver005,
+    STOCK_COUNT_005_RETAIL_UPLOAD_KEY: upload005,
   });
 
   try {
@@ -45,7 +50,7 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
       "105_add_stock_count_and_store_close_jobs_003.sql", "105_add_stock_count_and_store_close_jobs_003.sql"]) {
       await db.query(readFileSync(join(__dirname, "../migrations", migration), "utf8"));
     }
-    await db.query("TRUNCATE ingest.stock_count_jobs_003, ingest.store_close_jobs_003, ingest.stock_count_catalog_003, ingest.stock_count_snapshots, ingest.sync_runs");
+    await db.query("TRUNCATE ingest.stock_count_jobs_003, ingest.stock_count_jobs_005, ingest.store_close_jobs_003, ingest.store_close_jobs_005, ingest.stock_count_catalog_003, ingest.stock_count_snapshots, ingest.sync_runs");
     const { rows: [{ day }] } = await db.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date::text AS day");
     const app = request(createApp({ db, config }).app);
     const close = (route, key = closeSubmit) => app.post(closePath + route).set("X-Store-Close-Key", key);
@@ -136,6 +141,61 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
     }).expect(200);
     assert.equal(saved.body.result.documents[0].approved, 0);
     assert.equal((await authorize().expect(200)).body.result.documents[0].documentNumber, "IU00326-999901");
+
+    // The marked pilot uses today's Morning even when Store Close is not complete.
+    await db.query("UPDATE ingest.store_close_jobs_003 SET status='previewed'");
+    await upload("2002", "7", 1);
+    await app.post(countPath + "/snapshot/2002/confirm-catalog").set("X-Stock-Count-Job-Key", countSubmit)
+      .send({ confirmed: true, corrections: [{ productCode: "IC-000001", barcode: "8850123456789", category: "ปกติ", subtype: "Test class" }] }).expect(201);
+
+    const testPilot = async (branch, submit, receiver, runId) => {
+      const path = "/api/stock-count-jobs-" + branch;
+      const send = (route, key = submit) => app.post(path + route).set("X-Stock-Count-Job-Key", key);
+      const native = await app.get(path + "/snapshot/" + runId + "?format=xlsx&category=normal")
+        .set("X-Stock-Count-Job-Key", submit).buffer(true).parse((res, done) => {
+          const chunks = [];
+          res.on("data", chunk => chunks.push(chunk));
+          res.on("end", () => done(null, Buffer.concat(chunks)));
+          res.on("error", done);
+        }).expect(200);
+      const wb = XLSX.read(native.body, { type: "buffer" });
+      const ws = wb.Sheets["ปกติ"];
+      ws.A1.v += " | [TEST]";
+      XLSX.utils.sheet_add_aoa(ws, [[ws.F3.v]], { origin: "H3" });
+      const payload = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+      const { body: pilot } = await send("?runId=" + runId + "&pilot=1").set("Content-Type", fileType).send(payload).expect(201);
+      const { body: claim } = await send("/claim", receiver).send({ allowApply: true }).expect(200);
+      assert.equal(claim.job.jobId, pilot.jobId);
+      const receipt = { jobId: pilot.jobId, branch, warehouse: "001", event: "2026-12", heldRows: [],
+        groups: [{ category: "normal", rows: 1, explicitZeroRows: 0, sourceSha256: pilot.sourceSha256, countDigest: "b".repeat(64) }] };
+      await send("/" + pilot.jobId + "/complete", receiver).send({
+        ...claim, receipt: { ...receipt, mode: "Preview", status: "previewed", documents: [] },
+      }).expect(200);
+      await send("/" + pilot.jobId + "/authorize-save").send({ confirmUnapproved: true, sourceSha256: pilot.sourceSha256 }).expect(200);
+      const { body: apply } = await send("/claim", receiver).send({ allowApply: true }).expect(200);
+      assert.equal(apply.job.jobId, pilot.jobId);
+      const doc = { category: "normal", result: "SAVED", branch, warehouse: "001", rows: 1, approved: 0 };
+      const complete = number => send("/" + pilot.jobId + "/complete", receiver).send({
+        ...apply, receipt: { ...receipt, mode: "Apply", status: "saved", documents: [{ ...doc, documentNumber: number }] },
+      });
+      await complete("IU" + branch + "26-999999").expect(422);
+      await complete("TEST" + branch + "26-000001").expect(200);
+    };
+    await testPilot("003", countSubmit, countReceiver, "2002");
+
+    // 005 retains historical pilot jobs in the same table without leasing them through the new general receiver.
+    await db.query("INSERT INTO ingest.stock_count_jobs_005(job_id,source_sha256,payload) VALUES($1,$2,$3::jsonb)",
+      [randomUUID(), "c".repeat(64), JSON.stringify({ branch: "005", event: "2026-12", files: [] })]);
+    await db.query("INSERT INTO ingest.sync_runs VALUES('3001','005','adapos_sync','adapos_branch_005','success','applied',now()-interval '1 second',now()-interval '1 second')");
+    const capturedAt = new Date().toISOString();
+    await app.post("/api/sync/stock-count-snapshots").set("X-Stock-Count-Upload-Key", upload005).send({
+      syncRunId: "3001", source: "ada_stock_card", machine: "POSSRV", instance: "SQLEXPRESS", database: "AdaAcc",
+      branchCode: "005", warehouseCode: "001", countMonth: "2026-12", capturedAt, sourceRowCount: 1,
+      rows: [{ stockCode: "IC-000001", productCode: "IC-000001", barcode: "8850123456789",
+        name: "ปกติ Test item", unit: "box", category: "ปกติ", subtype: "Test class", quantity: "7", unknownMovementCount: 0 }],
+    }).expect(201);
+    await testPilot("005", submit005, receiver005, "3001");
+    assert.equal((await db.query("SELECT status FROM ingest.stock_count_jobs_005 WHERE source_sha256=$1", ["c".repeat(64)])).rows[0].status, "queued");
   } finally {
     await db.end();
   }
