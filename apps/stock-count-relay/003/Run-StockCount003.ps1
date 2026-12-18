@@ -159,9 +159,11 @@ function Check-Writer {
                 $cmd.CommandText = $definition
                 [void]$cmd.ExecuteNonQuery()
             } else {
-                $offset = $definition.IndexOf('CREATE PROCEDURE', [StringComparison]::Ordinal)
-                $installed = $existing.Trim().Replace([string][char]13,'') -creplace '^ALTER PROCEDURE', 'CREATE PROCEDURE'
-                if ($installed -cne $definition.Substring($offset).Trim().Replace([string][char]13,'')) {
+                $anchor = 'PROCEDURE dbo.SCStockcount003_WriteDrafts'
+                $offset = $definition.IndexOf($anchor, [StringComparison]::Ordinal)
+                $currentOffset = $existing.IndexOf($anchor, [StringComparison]::Ordinal)
+                if ($offset -lt 0 -or $currentOffset -lt 0 -or
+                    $existing.Substring($currentOffset).Trim().Replace([string][char]13,'') -cne $definition.Substring($offset).Trim().Replace([string][char]13,'')) {
                     throw 'An unrelated 003 writer already exists.'
                 }
             }
