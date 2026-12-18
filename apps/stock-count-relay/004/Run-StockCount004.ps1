@@ -234,7 +234,7 @@ try {
         Flush-Receipt $_.FullName $headers
     }
     $response = Invoke-WebRequest -Uri "$jobsRoute/claim" -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body '{"allowApply":true}' -TimeoutSec 30
-    if ($response.StatusCode -eq 204) { exit 0 }
+    if ($response.StatusCode -eq 204) { return }
     $claim = $response.Content | ConvertFrom-Json
     $job = $claim.job
     if ($job.jobId -cnotmatch '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -or
