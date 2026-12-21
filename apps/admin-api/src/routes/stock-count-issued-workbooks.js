@@ -29,6 +29,7 @@ function validateWorkbook(bytes, snapshot, scope, category, edition, pageRows) {
     ?.match(/^"([^"]+)"$/)?.[1];
   const heading = sheet?.A1?.v;
   if (book.vbaraw || book.SheetNames.length !== 1 || typeof heading !== "string" ||
+      heading.includes("[TEST]") || names.some(record => record.Name === "_SC_LAYOUT_TEST") ||
       !heading.includes("สาขา " + scope.branch) || !heading.includes("คลัง " + scope.warehouse + " Retail") ||
       heading.includes("เก็บตก") !== (edition === "catchup") ||
       definedValue("_SC_RUN") !== snapshot.sync_run_id ||
@@ -53,6 +54,7 @@ function validateWorkbook(bytes, snapshot, scope, category, edition, pageRows) {
         name?.v !== source.name || unit?.v !== source.unit || quantity?.t !== "n" ||
         Number(source.quantity) !== quantity.v ||
         (subtype && subtype.v != null && typeof subtype.v !== "string") ||
+        (snapshot.catalogConfirmedAt && (subtype?.v || "") !== (source.subtype || "")) ||
         cells.slice(0, 7).some(cell => cell?.f || cell?.l) || cells.slice(7).some(hasValue)) {
       throw new Error("Printed workbook differs from the snapshot or contains count data at row " + row);
     }
@@ -66,7 +68,7 @@ function validateWorkbook(bytes, snapshot, scope, category, edition, pageRows) {
   return total;
 }
 
-function registerIssuedWorkbooks(router, { db, scope, authorize, snapshotForRun }) {
+function registerIssuedWorkbooks(router, { db, scope, authorize, snapshotForRun, hasCataloguePreflight }) {
   const scoped = [scope.branch, scope.warehouse];
   const authorizeRead = (req, res, next) =>
     req[principal]?.isAutomationRead ? next() : authorize(req, res, next);
@@ -83,6 +85,9 @@ function registerIssuedWorkbooks(router, { db, scope, authorize, snapshotForRun 
     if (pageRows.some(count => count < 1 || count > 100)) return res.sendStatus(400);
     const snapshot = await snapshotForRun(runId);
     if (!snapshot) return res.sendStatus(404);
+    if (!snapshot.catalogConfirmedAt && hasCataloguePreflight && await hasCataloguePreflight(runId)) {
+      return res.status(409).json({ error: "Confirm the catalogue after preflight before archiving the issued workbook" });
+    }
     let rows;
     try {
       rows = validateWorkbook(req.body, snapshot, scope, category, edition, pageRows);

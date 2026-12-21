@@ -103,14 +103,18 @@ SELECT DISTINCT DocNo,DocType,Reason FROM #RelayAssessment ORDER BY DocNo,DocTyp
             $details = [Data.DataTable]::new()
             $details.Load($reader)
             $receipt.billScope = Read-StoreCloseBillScope $details.Rows
-            return $receipt
         } finally { $reader.Dispose() }
+        $receipt.backupCapacity = Get-StoreCloseBackupCapacity -Connection $connection -Folder (Get-StoreCloseBackupFolder '005')
+        return $receipt
     } finally { $connection.Dispose() }
 }
 
 function Invoke-VerifiedAdaProcessor([datetime]$BusinessDate) {
     if (!(Test-ProcessorConfigured)) { return @{ status = 'blocked'; reason = 'processor_unverified' } }
     $preview = Get-AdaPreview $BusinessDate
+    if (!$preview.backupCapacity.ready) {
+        return @{ status = 'blocked'; reason = 'backup_space_insufficient'; backupCapacity = $preview.backupCapacity }
+    }
     if ($preview.registerBillsNotReady -ne $preview.registerBillsOpenShift -or $preview.bufferedDocuments -gt 0) {
         return @{ status = 'blocked'; reason = 'register_uploads_not_ready' }
     }
@@ -133,6 +137,9 @@ function Invoke-VerifiedAdaProcessor([datetime]$BusinessDate) {
         $results = @(& $ProcessorScript -BusinessDate $BusinessDate)
         if ($results.Count -ne 1) { return @{ status = 'needs_review'; reason = 'processor_evidence_incomplete' } }
         $result = $results[0]
+        if ($result -is [Collections.IDictionary] -and $result.Contains('status') -and $result.status -eq 'blocked') {
+            return $result
+        }
         if ($null -eq $result -or $result.backupSetId -isnot [int] -or $result.backupSetId -le 0 -or
             !($result.evidence -is [Collections.IDictionary]) -or $null -eq $result.counts -or
             $result.counts.SkippedRegisterBills -isnot [int] -or $result.counts.SkippedRegisterBills -lt 0) {

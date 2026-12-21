@@ -1,4 +1,4 @@
-# Store Close Relay สาขา 004
+﻿# Store Close Relay สาขา 004
 
 ชุดแรกของคำสั่ง **ประมวลผล 004** ครอบคลุมคิว Preview, ตัวรับฝั่ง Windows และ Apply สำหรับ SERVER004 / AdaAcc / 004 / 001 Retail ผล Preview ใช้ตรวจสภาพบิลและผลัดก่อนรับงาน Apply
 
@@ -77,3 +77,9 @@ The independent Morning 08:20 task remains scheduled. Store Close completion doe
 Morning or certify that a Morning run contains every bill. When preparing an inventory count after
 closing, confirm that the close covers the business day, request the separate Morning Full Sync,
 and verify its run ID and Retail snapshot before releasing the count sheets.
+
+## การตรวจพื้นที่สำรองก่อน Apply (ทุกสาขา)
+
+ตัวรับรุ่นใหม่คืน `preview.backupCapacity` จากปลายทางจริงและขนาดไฟล์ฐาน Ada ที่จัดสรร เผื่อพื้นที่ 1 GiB. สาขา 003 ใช้ `C:\ProgramData\SCStockCount003\Backups` ตามผลตรวจ 21 ธ.ค. 2569; สาขาอื่นใช้ตำแหน่งใน adapter. ฝั่งผู้สั่งใช้ `{confirm:true,requireBackupCapacity:true}` กับ authorize. ตัวรับตรวจซ้ำก่อนเริ่มสำรอง; ถ้าไม่พอให้คืน blocked / backup_space_insufficient. ถ้า BACKUP หรือ VERIFYONLY ล้มก่อนเข้า SQL posting ให้คืน blocked / backup_failed_before_posting. หลังแก้พื้นที่ให้ recheck งานเดิม. กรณี processor_outcome_unknown ยังต้องตรวจผลจริงก่อนกู้คิว. ไม่ลบไฟล์สำรองอัตโนมัติ.
+
+อัปเกรดไฟล์ adapter, receiver และ StoreCloseParitySql.psm1 เป็นชุดเดียวกัน; สำหรับ 005 ตรวจ SHA-256 ของตัว processor ใหม่กับ configuration ที่ติดตั้งจริงแล้วปรับ hash ให้ตรงก่อนเปิด poller. ตรวจ Preview และค่า backupCapacity โดยไม่สั่ง Apply ทดสอบบนฐานจริง.

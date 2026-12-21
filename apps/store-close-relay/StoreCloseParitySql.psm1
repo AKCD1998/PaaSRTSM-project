@@ -1,6 +1,40 @@
 
 Set-StrictMode -Version 2.0
 
+function Get-StoreCloseBackupFolder([ValidateSet('001','003','004','005')][string]$Branch) {
+    if ($Branch -ceq '003') { return 'C:\ProgramData\SCStockCount003\Backups' }
+    return 'D:\X-Database\Tawin\BackUp_DB'
+}
+
+function Measure-StoreCloseBackupCapacity {
+    param([string]$Folder, [long]$DatabaseBytes, [long]$FreeBytes, [bool]$FolderExists)
+    # A full uncompressed backup is bounded conservatively by allocated database
+    # files. Leave 1 GiB for filesystem/OS activity during backup.
+    $required = $DatabaseBytes + 1GB
+    return @{
+        folder=$Folder; databaseBytes=$DatabaseBytes; freeBytes=$FreeBytes; requiredBytes=$required
+        ready=($FolderExists -and $DatabaseBytes -gt 0 -and $FreeBytes -ge $required)
+        checkedAt=[datetimeoffset]::UtcNow.ToString('o')
+    }
+}
+
+function Get-StoreCloseBackupCapacity {
+    param([Data.SqlClient.SqlConnection]$Connection, [string]$Folder)
+    $cmd = $Connection.CreateCommand()
+    try {
+        $cmd.CommandTimeout = 8
+        $cmd.CommandText = 'SELECT SUM(CONVERT(bigint,size))*8192 FROM sys.database_files'
+        $databaseBytes = [long]$cmd.ExecuteScalar()
+    } finally { $cmd.Dispose() }
+    $exists = [IO.Directory]::Exists($Folder)
+    $freeBytes = 0L
+    if ($exists) {
+        try { $freeBytes = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Folder)).AvailableFreeSpace }
+        catch { $exists = $false }
+    }
+    return Measure-StoreCloseBackupCapacity -Folder $Folder -DatabaseBytes $databaseBytes -FreeBytes $freeBytes -FolderExists $exists
+}
+
 function Add-StoreCloseBillScope([string]$Sql) {
     $marker = '/* BILL SCOPE */'
     if ($Sql.IndexOf($marker, [StringComparison]::Ordinal) -lt 0 -or
@@ -47,4 +81,4 @@ function Read-StoreClosePostedDocuments([Data.SqlClient.SqlDataReader]$Reader) {
     return $documents.ToArray()
 }
 
-Export-ModuleMember -Function Add-StoreCloseBillScope, Read-StoreCloseBillScope, Read-StoreClosePostedDocuments
+Export-ModuleMember -Function Add-StoreCloseBillScope, Read-StoreCloseBillScope, Read-StoreClosePostedDocuments, Get-StoreCloseBackupFolder, Measure-StoreCloseBackupCapacity, Get-StoreCloseBackupCapacity

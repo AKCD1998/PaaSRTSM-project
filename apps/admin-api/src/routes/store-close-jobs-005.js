@@ -9,7 +9,8 @@ const readJson = express.json({ limit: "512kb" });
 const operations = ["salesStock", "receiptSummary", "backup"];
 const evidence = ["warehouse", "stockCard", "saleStatus", "receiptSummary", "backup"];
 const safeApplyBlocks = ["processor_disabled", "processor_unverified", "business_date_changed",
-  "register_uploads_not_ready", "no_pending_receipts", "shifts_open", "documents_need_review"];
+  "register_uploads_not_ready", "no_pending_receipts", "shifts_open", "documents_need_review",
+  "backup_space_insufficient", "backup_failed_before_posting"];
 
 function validDate(value) {
   if (typeof value !== "string" || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
@@ -95,11 +96,25 @@ function describeBillScope(billScope) {
 }
 
 function normalizedReceipt(receipt, phase) {
+  const capacity = receipt?.backupCapacity;
+  if (capacity !== undefined && (!capacity || typeof capacity.folder !== "string" ||
+      !/^[A-Za-z]:\\.+/.test(capacity.folder) || capacity.folder.length > 260 ||
+      !["databaseBytes", "freeBytes", "requiredBytes"].every(key =>
+        Number.isSafeInteger(capacity[key]) && capacity[key] >= 0) ||
+      capacity.databaseBytes < 1 || capacity.requiredBytes < capacity.databaseBytes ||
+      typeof capacity.ready !== "boolean" ||
+      (capacity.ready && capacity.freeBytes < capacity.requiredBytes) ||
+      !Number.isFinite(Date.parse(capacity.checkedAt)))) return null;
+  const capacityFields = capacity === undefined ? {} : { backupCapacity: {
+    folder: capacity.folder, databaseBytes: capacity.databaseBytes, freeBytes: capacity.freeBytes,
+    requiredBytes: capacity.requiredBytes, checkedAt: capacity.checkedAt, ready: capacity.ready,
+  } };
   if (receipt?.status === "blocked" &&
       (phase === "preview" ? receipt.reason === "preview_unavailable" : safeApplyBlocks.includes(receipt.reason))) {
     const billScope = Object.hasOwn(receipt, "billScope") ? normalizeBillScope(receipt.billScope) : undefined;
     if (billScope === null || (receipt.reason === "documents_need_review" && !billScope?.review.length)) return null;
-    return { status: "blocked", reason: receipt.reason, ...describeBillScope(billScope) };
+    if (["backup_space_insufficient", "backup_failed_before_posting"].includes(receipt.reason) && !capacity) return null;
+    return { status: "blocked", reason: receipt.reason, ...describeBillScope(billScope), ...capacityFields };
   }
   if (phase === "preview" && receipt?.status === "previewed") {
     const counts = ["activeDocuments", "markedDocuments", "unmarkedDocuments", "bufferedDocuments",
@@ -115,7 +130,7 @@ function normalizedReceipt(receipt, phase) {
     if (billScope === null) return null;
     return {
       status: "previewed", processorConfigured: receipt.processorConfigured,
-      ...Object.fromEntries(counts.map(key => [key, receipt[key]])), ...describeBillScope(billScope),
+      ...Object.fromEntries(counts.map(key => [key, receipt[key]])), ...describeBillScope(billScope), ...capacityFields,
     };
   }
   if (phase === "apply" && receipt?.status === "needs_review" &&
@@ -228,26 +243,34 @@ function createStoreCloseRouter({ db, branchCode, jobsTable, submitKey, receiver
 
   router.post("/:id/authorize", submit, readJson, send(async (req, res) => {
     if (!applyEnabled) return res.status(409).json({ error: "Store-close execution disabled" });
-    if (req.body?.confirm !== true) return res.status(400).json({ error: "Explicit confirmation is required" });
+    if (req.body?.confirm !== true || (req.body.requireBackupCapacity !== undefined &&
+        typeof req.body.requireBackupCapacity !== "boolean")) return res.status(400).json({ error: "Explicit confirmation is required" });
     const queued = await db.query(
       `UPDATE ${jobsTable}
        SET phase='apply', status='queued', lease_id=NULL, lease_until=NULL, updated_at=now()
        WHERE job_id=$1 AND phase='preview' AND status='previewed'
          AND preview_receipt->'processorConfigured'='true'::jsonb
          AND preview_receipt->'bufferedDocuments'='0'::jsonb
+         AND COALESCE(preview_receipt->'backupCapacity'->'ready','true'::jsonb)='true'::jsonb
+         AND (NOT $2::boolean OR preview_receipt->'backupCapacity'->'ready'='true'::jsonb)
          AND COALESCE(jsonb_array_length(preview_receipt->'billScope'->'review'),0)=0
          AND (preview_receipt->'registerBillsNotReady'=preview_receipt->'registerBillsOpenShift'
               OR (NOT (preview_receipt ? 'registerBillsOpenShift') AND preview_receipt->'registerBillsNotReady'='0'::jsonb
                 AND ((preview_receipt->>'unmarkedDocuments')::numeric +
                      (preview_receipt->>'registerBillsAwaitingUpload')::numeric)>0))
          AND business_date=(now() AT TIME ZONE 'Asia/Bangkok')::date RETURNING ${fields}`,
-      [req.params.id],
+      [req.params.id, req.body.requireBackupCapacity === true],
     );
     if (queued.rowCount) return res.json(showJob(queued.rows[0]));
     const existing = await db.query(
       `SELECT ${fields} FROM ${jobsTable} WHERE job_id=$1 AND phase='apply'`, [req.params.id],
     );
     if (existing.rowCount) return res.json(showJob(existing.rows[0]));
+    const preview = await db.query(`SELECT preview_receipt FROM ${jobsTable} WHERE job_id=$1 AND phase='preview'`, [req.params.id]);
+    const capacity = preview.rows[0]?.preview_receipt?.backupCapacity;
+    if (capacity?.ready === false || (req.body.requireBackupCapacity === true && capacity?.ready !== true)) {
+      return res.status(409).json({ error: "Backup capacity must be confirmed before Apply", backupCapacity: capacity ?? null });
+    }
     return res.status(409).json({ error: "Today's preview must confirm the processor and explain any held register uploads" });
   }));
 

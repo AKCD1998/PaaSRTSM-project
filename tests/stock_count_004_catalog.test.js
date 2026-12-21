@@ -43,6 +43,8 @@ test("004 corrects Ada categories in an issued snapshot before queuing reviewed 
         assert.deepEqual(args, [runId, "2026-12", "004"]);
         return { rows: [snapshot] };
       }
+      if (sql.includes("FROM ingest.stock_count_catalog_confirmed") ||
+          (sql.includes("SELECT 1 FROM ingest.stock_count_jobs_004") && sql.includes("catalogue"))) return { rows: [], rowCount: 0 };
       assert.match(sql, /^INSERT INTO ingest\.stock_count_jobs_004 /);
       assert.equal(queued, undefined);
       queued = JSON.parse(args[2]);

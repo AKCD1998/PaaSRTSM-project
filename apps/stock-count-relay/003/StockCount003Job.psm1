@@ -170,16 +170,24 @@ function Invoke-StockCount003Job {
     $cmd.Parameters.Add('@AdaOperator', [Data.SqlDbType]::VarChar, 20).Value = $AdaOperator
     $preview = @{}
     $documents = @{}
+    $catalogueExceptions = [Collections.Generic.List[object]]::new()
     try {
         $reader = $cmd.ExecuteReader()
         try {
             do {
                 $isPreview = $reader.FieldCount -eq 5 -and $reader.GetName(1) -eq 'CountRows'
                 $isReceipt = $reader.FieldCount -eq 7 -and $reader.GetName(0) -eq 'Result'
+                $isCatalogueIssue = $reader.FieldCount -eq 6 -and $reader.GetName(0) -eq 'Category' -and $reader.GetName(5) -eq 'ReviewReason'
                 while ($reader.Read()) {
                     if ($isPreview) {
                         $preview.Add($reader.GetString(0), [pscustomobject]@{
                             rows = $reader.GetInt32(1); explicitZeroRows = $reader.GetInt32(2)
+                        })
+                    } elseif ($isCatalogueIssue) {
+                        $catalogueExceptions.Add([ordered]@{
+                            category = [string]$reader['Category']; row = [int]$reader['SourceRow']
+                            sku = [string]$reader['SKU']; barcode = [string]$reader['Barcode']
+                            unit = [string]$reader['UnitName']; reason = [string]$reader['ReviewReason']
                         })
                     } elseif ($isReceipt) {
                         $documents.Add($reader.GetString(1), [pscustomobject]@{
@@ -192,6 +200,14 @@ function Invoke-StockCount003Job {
                 }
             } while ($reader.NextResult())
         } finally { $reader.Dispose() }
+    } catch {
+        if ($Mode -eq 'Preview' -and $catalogueExceptions.Count -gt 0 -and
+            $_.Exception.Message -match 'Resolve the branch catalogue exceptions') {
+            $receipt.status = 'needs_review'
+            $receipt.catalogueExceptions = $catalogueExceptions.ToArray()
+            return [pscustomobject]$receipt
+        }
+        throw
     } finally { $cmd.Dispose() }
 
     if ($preview.Count -ne $Plan.groups.Count -or ($Mode -eq 'Apply' -and $documents.Count -ne $Plan.groups.Count)) {

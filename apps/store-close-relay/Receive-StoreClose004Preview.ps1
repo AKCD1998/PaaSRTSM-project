@@ -134,6 +134,7 @@ SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE 'TS
             billScope = Read-StoreCloseBillScope $counts.Tables[1].Rows
         }
         if ($Branch -in @('001','003')) { $receipt.openRegisterCount = [int]$row.OpenRegisterCount }
+        $receipt.backupCapacity = Get-StoreCloseBackupCapacity -Connection $connection -Folder (Get-StoreCloseBackupFolder $Branch)
         if ($alternate -gt 0) {
             if (!$Evidence) { throw 'Ada has receipts under the alternate date calendar.' }
             $receipt.status = 'blocked'
@@ -218,6 +219,9 @@ try {
             return @{ status = 'blocked'; reason = 'business_date_changed' }
         }
         $fresh = Read-Ada004 -Day $day
+        if (!$fresh.backupCapacity.ready) {
+            return @{ status = 'blocked'; reason = 'backup_space_insufficient'; backupCapacity = $fresh.backupCapacity }
+        }
         if ($fresh.registerBillsNotReady -ne $fresh.registerBillsOpenShift -or $fresh.bufferedDocuments -gt 0) {
             return @{ status = 'blocked'; reason = 'register_uploads_not_ready' }
         }
@@ -226,6 +230,9 @@ try {
         }
         $options = @{ Branch=$Branch; BusinessDate=$day; Operator=$Operator }
         $result = & $processor @options
+        if ($result -is [Collections.IDictionary] -and $result.Contains('status') -and $result.status -eq 'blocked') {
+            return $result
+        }
         $operation = if ($result.counts.Bills -eq 0) { 'no_eligible_bills' } else { $true }
         return @{
             status = 'completed'; backupSetId = $result.backupSetId
