@@ -88,7 +88,10 @@ test("warehouse snapshot HTTP intake and admin read on Postgres", { skip: !testU
     const xlsx = require("xlsx");
     const { createHash, randomUUID } = require("node:crypto");
     const { xlsxType } = require("../apps/admin-api/src/routes/stock-count-jobs");
-    for (const file of ["098_add_stock_count_jobs_005.sql", "102_add_stock_count_jobs_004.sql", "104_add_stock_count_jobs_001.sql"]) {
+    for (const file of ["098_add_stock_count_jobs_005.sql", "099_add_store_close_jobs_005.sql",
+      "102_add_stock_count_jobs_004.sql", "104_add_stock_count_jobs_001.sql",
+      "105_add_stock_count_and_store_close_jobs_003.sql", "106_add_stock_count_issued_workbooks.sql",
+      "107_add_stock_count_catalogue_reference.sql"]) {
       await db.query(fs.readFileSync(join(__dirname, "../migrations", file), "utf8"));
     }
     for (const branch of ["004", "001"]) {
