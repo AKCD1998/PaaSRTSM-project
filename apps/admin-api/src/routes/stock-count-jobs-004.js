@@ -6,6 +6,7 @@ const { createHash, randomUUID, timingSafeEqual } = require("node:crypto");
 const { xlsxType, qtyPattern, headers } = require("./stock-count-jobs");
 const { categories, title, formatWorkbook, formatPdf } = require("../services/stock-count-documents-004");
 const { registerIssuedWorkbooks } = require("./stock-count-issued-workbooks");
+const { lookupCatalogueReferences } = require("../services/stock-count-catalogue");
 
 const makeScope = branch => ({ branch, warehouse: "001", event: "2026-12" });
 const sha256 = value => createHash("sha256").update(value).digest("hex");
@@ -165,7 +166,8 @@ function createStockCountBranchRouter({
   const submit = auth(submitKey);
   const receive = auth(receiverKey);
   const read = express.json({ limit: "64kb" });
-  const genericJob = legacyQueue ? " AND payload->>'kind' IN ('prepare','count')" : "";
+  const genericJob = legacyQueue ? " AND payload->>'kind' IN ('prepare','count','catalogue')" : "";
+  const catalogTable = scope.branch === "003" ? "ingest.stock_count_catalog_003" : "ingest.stock_count_catalog_confirmed";
   const select = "SELECT " + fields + " FROM " + table;
   const getJob = async id => (await db.query(select + " WHERE job_id=$1" + genericJob, [id])).rows[0];
   const getRawSnapshot = async id => (await db.query(
@@ -176,19 +178,20 @@ function createStockCountBranchRouter({
   async function getSnapshot(id) {
     const snapshot = await getRawSnapshot(id);
     if (!snapshot) return snapshot;
+    const approved = (await db.query(
+      "SELECT corrections,confirmed_at,preflight_job_id FROM " + catalogTable + " WHERE sync_run_id=$1", [id],
+    )).rows[0];
+    if (approved) {
+      const categorized = withCatalogCorrections(snapshot, row => approved.corrections[rowKey(row.productCode, row.barcode)]);
+      return { ...categorized, catalogConfirmedAt: approved.confirmed_at, cataloguePreflightJobId: approved.preflight_job_id };
+    }
     if (["004", "005"].includes(scope.branch)) {
       return withCatalogCorrections(snapshot, row => {
         const category = row.name?.trimStart().match(/^(สามัญ|ปกติ|เภสัช)(?=\s|$)/u)?.[1];
         return category ? { category } : null;
       });
     }
-    if (scope.branch !== "003") return snapshot;
-    const approved = (await db.query(
-      "SELECT corrections,confirmed_at FROM ingest.stock_count_catalog_003 WHERE sync_run_id=$1", [id],
-    )).rows[0];
-    if (!approved) return snapshot;
-    const categorized = withCatalogCorrections(snapshot, row => approved.corrections[rowKey(row.productCode, row.barcode)]);
-    return { ...categorized, catalogConfirmedAt: approved.confirmed_at };
+    return snapshot;
   }
   async function enqueue(res, payload, fileHash) {
     const result = await db.query(
@@ -206,9 +209,49 @@ function createStockCountBranchRouter({
   }
 
   router.param("id", (req, res, next, id) => uuid.test(id) ? next() : res.status(400).json({ error: "Invalid job ID" }));
-  if (scope.branch === "003") {
+  router.get("/snapshot/:runId/catalogue-reference", submit, wrap(async (req, res) => {
+    if (!runPattern.test(req.params.runId)) return res.sendStatus(400);
+    const snapshot = await getRawSnapshot(req.params.runId);
+    if (!snapshot) return res.sendStatus(404);
+    const historical = await db.query("SELECT branch_code,source_sha256,source_label,product_code,barcode,unit,category,subtype " +
+      "FROM ingest.stock_count_subtype_reference");
+    const archives = await db.query("SELECT branch_code,category,workbook_sha256,sync_run_id::text,row_count,workbook " +
+      "FROM ingest.stock_count_issued_workbooks WHERE warehouse_code='001'");
+    return res.json(lookupCatalogueReferences(snapshot, historical.rows, archives.rows));
+  }));
+  router.post("/snapshot/:runId/catalogue-preflight", submit, read, wrap(async (req, res) => {
+    const { requestId } = req.body ?? {};
+    if (!runPattern.test(req.params.runId) || typeof requestId !== "string" || !uuid.test(requestId)) {
+      return res.status(400).json({ error: "A snapshot run and request ID are required" });
+    }
+    const snapshot = await getRawSnapshot(req.params.runId);
+    if (!snapshot) return res.sendStatus(404);
+    const rows = snapshot.rows;
+    const invalid = rows.filter(row => row.reviewReasons.some(reason => reason !== "category") ||
+      !/^[!-~]{1,20}$/.test(row.productCode ?? "") || !/^[!-~]{1,25}$/.test(row.barcode ?? "") ||
+      typeof row.unit !== "string" || !row.unit.trim() || row.unit.length > 50);
+    if (invalid.length || !rows.length || rows.length > 9000 ||
+        new Set(rows.map(row => row.productCode.toUpperCase())).size !== rows.length ||
+        new Set(rows.map(row => row.barcode.toUpperCase())).size !== rows.length) {
+      return res.status(422).json({ error: "Resolve snapshot identity or integrity exceptions before catalogue preflight",
+        rows: invalid.map(({ productCode, barcode, unit, reviewReasons }) => ({ productCode, barcode, unit, reviewReasons })) });
+    }
+    const fileHash = sha256("catalogue-preflight:" + scope.branch + ":" + snapshot.sync_run_id + ":" + requestId.toLowerCase());
+    const files = [];
+    // The writer's read-only Preview validates every identifier, independent of the main category.
+    // The groups only fit the writer's existing 3 x 3000 row limit.
+    for (const [index, category] of Object.keys(categories).entries()) {
+      const slice = rows.slice(index * 3000, (index + 1) * 3000);
+      if (slice.length) files.push({ category, sha256: fileHash, records: slice.map((row, n) => ({
+        row: n + 3, sku: row.productCode, barcode: row.barcode, unit: row.unit, quantity: "0", reasons: [],
+      })) });
+    }
+    return enqueue(res, { kind: "catalogue", version: 1, jobId: randomUUID(), ...scope,
+      syncRunId: snapshot.sync_run_id, pilot: false, heldCount: 0, files }, fileHash);
+  }));
+  {
     router.post("/snapshot/:runId/confirm-catalog", submit, express.json({ limit: "700kb" }), wrap(async (req, res) => {
-      const { confirmed, corrections } = req.body ?? {};
+      const { confirmed, corrections, preflightJobId } = req.body ?? {};
       if (!runPattern.test(req.params.runId) || confirmed !== true || !Array.isArray(corrections) ||
           !corrections.length || corrections.length > 5000) {
         return res.status(400).json({ error: "A snapshot and an explicitly confirmed catalog are required" });
@@ -228,23 +271,41 @@ function createStockCountBranchRouter({
         }
         updates[key] = { category, subtype: subtype === undefined ? row.subtype : subtype?.trim() || null };
       }
+      const compare = [snapshot.sync_run_id, JSON.stringify(updates)];
+      const existing = await db.query("SELECT confirmed_at,corrections=$2::jsonb AS same FROM " + catalogTable +
+        " WHERE sync_run_id=$1", compare);
+      if (existing.rowCount) {
+        if (!existing.rows[0].same) return res.status(409).json({ error: "The catalog is frozen for this snapshot" });
+        return res.json({ syncRunId: snapshot.sync_run_id, confirmedAt: existing.rows[0].confirmed_at, correctedRows: corrections.length });
+      }
+      if (typeof preflightJobId !== "string" || !uuid.test(preflightJobId)) {
+        return res.status(409).json({ error: "A completed catalogue preflight for this snapshot is required" });
+      }
       const result = await db.query(
-        "INSERT INTO ingest.stock_count_catalog_003(sync_run_id,corrections) " +
-        "SELECT $1::bigint,$2::jsonb WHERE NOT EXISTS (SELECT 1 FROM ingest.stock_count_jobs_003 " +
-        "WHERE payload->>'kind'='count' AND payload->>'syncRunId'=$1::bigint::text AND COALESCE(payload->>'pilot','false')='false') " +
+        "INSERT INTO " + catalogTable + "(sync_run_id,corrections,preflight_job_id) " +
+        "SELECT $1::bigint,$2::jsonb,$3::uuid WHERE EXISTS (SELECT 1 FROM " + table +
+        " WHERE job_id=$3::uuid AND phase='preview' AND status='previewed' AND payload->>'kind'='catalogue' " +
+        "AND payload->>'syncRunId'=$1::bigint::text) AND NOT EXISTS (SELECT 1 FROM " + table +
+        " WHERE payload->>'kind'='count' AND payload->>'syncRunId'=$1::bigint::text AND COALESCE(payload->>'pilot','false')='false') " +
+        "AND NOT EXISTS (SELECT 1 FROM ingest.stock_count_issued_workbooks WHERE sync_run_id=$1::bigint) " +
         "ON CONFLICT (sync_run_id) DO NOTHING",
-        [snapshot.sync_run_id, JSON.stringify(updates)],
+        [...compare, preflightJobId],
       );
       const approved = await db.query(
-        "SELECT confirmed_at FROM ingest.stock_count_catalog_003 WHERE sync_run_id=$1 AND corrections=$2::jsonb",
-        [snapshot.sync_run_id, JSON.stringify(updates)],
+        "SELECT confirmed_at FROM " + catalogTable + " WHERE sync_run_id=$1 AND corrections=$2::jsonb",
+        compare,
       );
-      if (!approved.rowCount) return res.status(409).json({ error: "The catalog is frozen for this snapshot" });
+      if (!approved.rowCount) return res.status(409).json({ error: "Catalogue preflight has not passed or the catalog is frozen" });
       return res.status(result.rowCount ? 201 : 200).json({ syncRunId: snapshot.sync_run_id,
         confirmedAt: approved.rows[0].confirmed_at, correctedRows: corrections.length });
     }));
   }
-  registerIssuedWorkbooks(router, { db, scope, authorize: submit, snapshotForRun: getSnapshot });
+  async function hasCataloguePreflight(id) {
+    const result = await db.query("SELECT 1 FROM " + table +
+      " WHERE payload->>'kind'='catalogue' AND payload->>'syncRunId'=$1 LIMIT 1", [id]);
+    return result.rowCount > 0;
+  }
+  registerIssuedWorkbooks(router, { db, scope, authorize: submit, snapshotForRun: getSnapshot, hasCataloguePreflight });
 
   router.get("/snapshot/:runId", submit, wrap(async (req, res) => {
     if (!runPattern.test(req.params.runId)) return res.sendStatus(400);
@@ -278,6 +339,9 @@ function createStockCountBranchRouter({
     }
     const snapshot = await getSnapshot(id);
     if (!snapshot) return res.sendStatus(404);
+    if (req.query.pilot !== "1" && !snapshot.catalogConfirmedAt && await hasCataloguePreflight(id)) {
+      return res.status(409).json({ error: "Confirm the catalogue after preflight before submitting a count" });
+    }
     const fileHash = sha256(req.body);
     let payload;
     try { payload = parseReviewed(req.body, snapshot, req.query.pilot === "1", fileHash, randomUUID(), scope); }
@@ -293,6 +357,7 @@ function createStockCountBranchRouter({
     if (confirmUnapproved !== true || !digest.test(sourceSha256 ?? "")) return res.sendStatus(400);
     if (!applyEnabled) return res.status(409).json({ error: "Stock count save is disabled for " + scope.branch });
     const previous = await getJob(req.params.id);
+    if (previous?.payload.kind !== "count") return res.status(409).json({ error: "Catalogue and Prepare jobs are read-only" });
     if (previous?.phase === "apply" && previous.source_sha256 === sourceSha256) return res.json(displayJob(previous));
     if (requireFreshMorning) {
       const ready = previous?.payload.pilot === true
@@ -325,7 +390,7 @@ function createStockCountBranchRouter({
     }
     const result = await db.query(
       "WITH candidate AS (SELECT job_id FROM " + table +
-      " WHERE (phase='preview' OR " + applyGate + ") AND (status='queued' OR (phase='preview' AND status='leased' AND lease_until<now())) " + genericJob +
+      " WHERE (phase='preview' OR (payload->>'kind'='count' AND " + applyGate + ")) AND (status='queued' OR (phase='preview' AND status='leased' AND lease_until<now())) " + genericJob +
       " ORDER BY updated_at,job_id LIMIT 1 FOR UPDATE SKIP LOCKED) " +
       "UPDATE " + table + " AS j SET lease_id=$2,lease_until=now()+interval '10 minutes',status='leased',updated_at=now() " +
       "FROM candidate WHERE j.job_id=candidate.job_id RETURNING j.phase,j.lease_id,j.source_sha256,j.payload",
@@ -333,9 +398,10 @@ function createStockCountBranchRouter({
     );
     if (!result.rowCount) return res.status(204).end();
     const r = result.rows[0];
-    return res.json({ phase: r.phase, leaseId: r.lease_id, sourceSha256: r.source_sha256, job: r.payload });
+    const payload = r.payload.kind === "catalogue" ? { ...r.payload, kind: "count", purpose: "catalogue-preflight" } : r.payload;
+    return res.json({ phase: r.phase, leaseId: r.lease_id, sourceSha256: r.source_sha256, job: payload });
   }));
-  router.post("/:id/complete", receive, read, wrap(async (req, res) => {
+  router.post("/:id/complete", receive, express.json({ limit: "1mb" }), wrap(async (req, res) => {
     const { leaseId, phase, sourceSha256, receipt } = req.body ?? {};
     if (!uuid.test(leaseId ?? "") || !["preview", "apply"].includes(phase)) return res.sendStatus(400);
     const job = await getJob(req.params.id);
@@ -347,6 +413,7 @@ function createStockCountBranchRouter({
       if (receipt.status === "snapshot_ready" && snapshot) outcome = "previewed";
       else if (receipt.status === "blocked") outcome = "blocked";
     } else {
+      if (job.payload.kind === "catalogue" && phase !== "preview") return res.sendStatus(422);
       outcome = verifyCountReceipt(job, phase, receipt, scope);
     }
     if (!outcome) return res.status(422).json({ error: scope.branch + " receiver receipt does not match the job" });

@@ -47,10 +47,11 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
       "source_name text, sync_type text, status text, apply_status text, started_at timestamptz, finished_at timestamptz)");
     for (const migration of ["097_add_stock_count_snapshots.sql", "098_add_stock_count_jobs_005.sql",
       "099_add_store_close_jobs_005.sql", "100_archive_store_close_005_apply_receipts.sql",
-      "105_add_stock_count_and_store_close_jobs_003.sql", "105_add_stock_count_and_store_close_jobs_003.sql"]) {
+      "105_add_stock_count_and_store_close_jobs_003.sql", "106_add_stock_count_issued_workbooks.sql",
+      "107_add_stock_count_catalogue_reference.sql", "107_add_stock_count_catalogue_reference.sql"]) {
       await db.query(readFileSync(join(__dirname, "../migrations", migration), "utf8"));
     }
-    await db.query("TRUNCATE ingest.stock_count_jobs_003, ingest.stock_count_jobs_005, ingest.store_close_jobs_003, ingest.store_close_jobs_005, ingest.stock_count_catalog_003, ingest.stock_count_snapshots, ingest.sync_runs");
+    await db.query("TRUNCATE ingest.stock_count_jobs_003, ingest.stock_count_jobs_005, ingest.store_close_jobs_003, ingest.store_close_jobs_005, ingest.stock_count_catalog_003, ingest.stock_count_catalog_confirmed, ingest.stock_count_issued_workbooks, ingest.stock_count_subtype_reference, ingest.stock_count_snapshots, ingest.sync_runs");
     const { rows: [{ day }] } = await db.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date::text AS day");
     const app = request(createApp({ db, config }).app);
     const close = (route, key = closeSubmit) => app.post(closePath + route).set("X-Store-Close-Key", key);
@@ -65,7 +66,22 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
         markedDocuments: 0, unmarkedDocuments: 1, bufferedDocuments: 0, registerBillsAwaitingUpload: 0,
         registerBillsNotReady: 0, registerBillsOpenShift: 0 },
     }).expect(200);
-    await close("/" + storeClose.jobId + "/authorize").send({ confirm: true }).expect(200);
+    await close("/" + storeClose.jobId + "/authorize").send({ confirm: true, requireBackupCapacity: true }).expect(409);
+    const goodCapacity = { folder: "C:\\ProgramData\\SCStockCount003\\Backups", databaseBytes: 5000,
+      requiredBytes: 6000, freeBytes: 7000, ready: true, checkedAt: new Date().toISOString() };
+    const recheckCapacity = async capacity => {
+      await close("/" + storeClose.jobId + "/recheck").send({}).expect(200);
+      const { body: claim } = await close("/claim", closeReceiver).send({}).expect(200);
+      await close("/" + storeClose.jobId + "/complete", closeReceiver).send({
+        ...claim, receipt: { status: "previewed", processorConfigured: true, openRegisterCount: 0, activeDocuments: 1,
+          markedDocuments: 0, unmarkedDocuments: 1, bufferedDocuments: 0, registerBillsAwaitingUpload: 0,
+          registerBillsNotReady: 0, registerBillsOpenShift: 0, backupCapacity: capacity },
+      }).expect(200);
+    };
+    await recheckCapacity({ ...goodCapacity, freeBytes: 4000, ready: false });
+    await close("/" + storeClose.jobId + "/authorize").send({ confirm: true }).expect(409);
+    await recheckCapacity(goodCapacity);
+    await close("/" + storeClose.jobId + "/authorize").send({ confirm: true, requireBackupCapacity: true }).expect(200);
     const { body: closeApply } = await close("/claim", closeReceiver).send({ allowApply: true }).expect(200);
     await close("/" + storeClose.jobId + "/complete", closeReceiver).send({
       ...closeApply, receipt: { status: "completed", backupSetId: 73, registerBillsSkipped: 0,
@@ -91,7 +107,30 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
     const snapshot = () => app.get(countPath + "/snapshot/1001").set("X-Stock-Count-Job-Key", countSubmit);
     assert.deepEqual((await snapshot().expect(200)).body.rows[0].reviewReasons, ["category"]);
     const correction = { productCode: "IC-000001", barcode: "8850123456789", category: "ปกติ", subtype: "Confirmed type" };
-    const confirmCatalog = changes => count("/snapshot/1001/confirm-catalog").send({ confirmed: true, corrections: changes });
+    await db.query("INSERT INTO ingest.stock_count_subtype_reference(branch_code,source_sha256,source_label,product_code,barcode,unit,category,subtype) VALUES ('005',$1,'approved fixture','IC-000001','8850123456789','box','ปกติ','Confirmed type')", ["a".repeat(64)]);
+    const reference = await app.get(countPath + "/snapshot/1001/catalogue-reference").set("X-Stock-Count-Job-Key", countSubmit).expect(200);
+    assert.equal(reference.body.matched[0].subtype, "Confirmed type");
+    assert.equal(reference.body.matched[0].sources[0].branch, "005");
+    const preflight = async (runId, fail = false) => {
+      const { body: queued } = await count("/snapshot/" + runId + "/catalogue-preflight").send({ requestId: randomUUID() }).expect(201);
+      assert.equal(queued.kind, "catalogue");
+      const { body: claim } = await count("/claim", countReceiver).send({ allowApply: true }).expect(200);
+      assert.equal(claim.phase, "preview");
+      assert.equal(claim.job.kind, "count");
+      assert.equal(claim.job.purpose, "catalogue-preflight");
+      assert.equal(claim.job.files[0].records[0].quantity, "0");
+      const groups = claim.job.files.map(f => ({ category: f.category, rows: f.records.length, explicitZeroRows: f.records.length,
+        sourceSha256: queued.sourceSha256, countDigest: "a".repeat(64) }));
+      await count("/" + queued.jobId + "/complete", countReceiver).send({ ...claim,
+        receipt: { jobId: queued.jobId, branch: "003", warehouse: "001", event: "2026-12", mode: "Preview",
+          groups, heldRows: [], documents: [], status: fail ? "needs_review" : "previewed" } }).expect(200);
+      await count("/" + queued.jobId + "/authorize-save").send({ confirmUnapproved: true, sourceSha256: queued.sourceSha256 }).expect(409);
+      return queued.jobId;
+    };
+    const failedPreflight = await preflight("1001", true);
+    await count("/snapshot/1001/confirm-catalog").send({ confirmed: true, corrections: [correction], preflightJobId: failedPreflight }).expect(409);
+    const goodPreflight = await preflight("1001");
+    const confirmCatalog = changes => count("/snapshot/1001/confirm-catalog").send({ confirmed: true, corrections: changes, preflightJobId: goodPreflight });
     await confirmCatalog([{ ...correction, barcode: "wrong" }]).expect(422);
     await confirmCatalog([correction]).expect(201);
     await confirmCatalog([correction]).expect(200);
@@ -145,8 +184,9 @@ test("003 isolates both queues and saves H only after post-close Morning, with t
     // The marked pilot uses today's Morning even when Store Close is not complete.
     await db.query("UPDATE ingest.store_close_jobs_003 SET status='previewed'");
     await upload("2002", "7", 1);
+    const pilotPreflight = await preflight("2002");
     await app.post(countPath + "/snapshot/2002/confirm-catalog").set("X-Stock-Count-Job-Key", countSubmit)
-      .send({ confirmed: true, corrections: [{ productCode: "IC-000001", barcode: "8850123456789", category: "ปกติ", subtype: "Test class" }] }).expect(201);
+      .send({ confirmed: true, preflightJobId: pilotPreflight, corrections: [{ productCode: "IC-000001", barcode: "8850123456789", category: "ปกติ", subtype: "Test class" }] }).expect(201);
 
     const testPilot = async (branch, submit, receiver, runId) => {
       const path = "/api/stock-count-jobs-" + branch;

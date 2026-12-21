@@ -30,7 +30,7 @@ if ($FixtureDirectory) {
     $database = 'AdaAccClose005Verify'
 } else {
     if ([Environment]::MachineName -ine 'POSSRV') { throw 'Use this adapter on POSSRV only.' }
-    $folder = (Resolve-Path -LiteralPath 'D:\X-Database\Tawin\BackUp_DB').Path
+    $folder = Get-StoreCloseBackupFolder '005'
     $instance = 'lpc:.\SQLEXPRESS'
     $database = 'AdaAcc'
 }
@@ -64,23 +64,33 @@ SELECT DB_NAME() AS DatabaseName, CONVERT(nvarchar(128),SERVERPROPERTY('ServerNa
     $now = [datetime]$row.SqlTime
     if (!$FixtureDirectory -and $BusinessDate.Date -ne $now.Date) { throw 'Business date changed on Ada SQL Server.' }
 
+    $backupCapacity = Get-StoreCloseBackupCapacity -Connection $connection -Folder $folder
+    if (!$backupCapacity.ready) {
+        return @{ status='blocked'; reason='backup_space_insufficient'; backupCapacity=$backupCapacity }
+    }
+
     $nonce = [guid]::NewGuid().ToString('N').Substring(0, 15)
     $workName = 'CL005' + $nonce # Native Ada also stores this key in varchar(20).
     $backupPath = Join-Path $folder ('AdaClose005-{0}-{1}.bak' -f $BusinessDate.ToString('yyyyMMdd'),$nonce)
-    $command.CommandText = "BACKUP DATABASE [$database] TO DISK=@disk WITH COPY_ONLY, CHECKSUM"
-    $command.Parameters.Add('@disk', [Data.SqlDbType]::NVarChar, 4000).Value = $backupPath
-    [void]$command.ExecuteNonQuery()
-    $command.CommandText = 'RESTORE VERIFYONLY FROM DISK=@disk WITH CHECKSUM'
-    [void]$command.ExecuteNonQuery()
-    $command.CommandText = @'
+    try {
+        $command.CommandText = "BACKUP DATABASE [$database] TO DISK=@disk WITH COPY_ONLY, CHECKSUM"
+        $command.Parameters.Add('@disk', [Data.SqlDbType]::NVarChar, 4000).Value = $backupPath
+        [void]$command.ExecuteNonQuery()
+        $command.CommandText = 'RESTORE VERIFYONLY FROM DISK=@disk WITH CHECKSUM'
+        [void]$command.ExecuteNonQuery()
+        $command.CommandText = @'
 SELECT TOP 1 b.backup_set_id
 FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily m ON m.media_set_id=b.media_set_id
 WHERE b.database_name=DB_NAME() AND m.physical_device_name=@disk AND b.type='D'
   AND b.backup_finish_date IS NOT NULL AND b.has_backup_checksums=1
 ORDER BY b.backup_set_id DESC;
 '@
-    $backupId = $command.ExecuteScalar()
-    if ($backupId -isnot [int] -or $backupId -le 0) { throw 'Verified backup metadata was not found.' }
+        $backupId = $command.ExecuteScalar()
+        if ($backupId -isnot [int] -or $backupId -le 0) { throw 'Verified backup metadata was not found.' }
+    } catch {
+        # This adapter has not entered the posting SQL yet. The same job may be rechecked.
+        return @{ status='blocked'; reason='backup_failed_before_posting'; backupCapacity=$backupCapacity }
+    }
 
     $command.Parameters.Clear()
     $command.CommandText = $approvedSql
