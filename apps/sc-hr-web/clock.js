@@ -40,7 +40,7 @@
     $("only").checked = $("suggestions").checked = false;
     $("summary").textContent = $("hint").textContent = $("mode").textContent = "";
     $("from").value = $("to").value = $("month").value = "";
-    for (const id of ["records","sheets","punches","working","review","missing"]) $(id).replaceChildren();
+    for (const id of ["records","sheets","punches","working","review","missing","scheduleStatus","basis","daysOff"]) $(id).replaceChildren();
     $("choose").disabled = $("login").disabled = $("apply").disabled = false;
     showError(message);
   }
@@ -89,7 +89,8 @@
     $("summary").textContent = "กดแสดงผลเพื่อดูช่วงวันที่ที่เลือก";
     $("records").replaceChildren();
     $("sheets").replaceChildren();
-    for (const k of ["punches","working","review","missing"]) $(k).textContent = "—";
+    for (const k of ["punches","working","review","missing","daysOff"]) $(k).textContent = "—";
+    $("scheduleStatus").textContent="";
     $("print").disabled = true;
     $("apply").disabled = false;
     $("hint").textContent = "";
@@ -106,7 +107,7 @@
     if (!result) return;
     for (const d of result.rows) {
       if ($("only").checked && !d.events.length) continue;
-      const row = node("tr",undefined,d.weekday === 0 ? "sun" : "");
+      const row = node("tr",undefined,d.off ? "dayOff" : "");
       const dt = cell(row);
       dt.append(node("b",Number(d.date.slice(-2))+" "+A.short[Number(d.date.slice(5,7))-1]),
         node("span", A.days[d.weekday], "week"));
@@ -147,12 +148,37 @@
       $("records").append(row);
     }
   }
-  function paper(rows, page, pages, name) {
+  function calendarLine(result,rows) {
+    const cal=result?.calendar;
+    if (!cal) return "";
+    const months=[...new Set(rows.map(d=>d.date.slice(0,7)))];
+    const tags=months.map(key=>{
+      const label=A.short[Number(key.slice(5))-1]+" "+(+key.slice(0,4)+543);
+      const m=cal.months.find(x=>x.month===key);
+      if (!m) return label+" ยังไม่มีตาราง";
+      const age=Date.now()-Date.parse(m.checked);
+      return label+(m.corrected?" ฉบับแก้ไข":" ฉบับปกติ")+(age>86400000?" (ข้อมูลเดิม)":"");
+    });
+    return "ตารางงาน  "+tags.join("  ·  ");
+  }
+  function incomplete(cal,rows) {
+    return cal.through<rows.at(-1).date || cal.since>rows[0].date;
+  }
+  function coverage(result,rows) {
+    const cal=result?.calendar;
+    if(!cal?.through)return "";
+    const checked=cal.checked ? "เช็ก BioTime "+new Date(cal.checked).toLocaleString("th-TH",{
+      timeZone:"Asia/Bangkok",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"
+    })+" น." : "ประวัติถึง "+A.thai(cal.through);
+    if(cal.since>rows[0].date) return "เริ่มเก็บ "+A.thai(cal.since)+" · ยังไม่ครบช่วง";
+    return checked+(incomplete(cal,rows) ? " · ยังไม่ครบช่วง" : "");
+  }
+  function paper({rows,a,b}, page, pages, name) {
     const sheet = node("section",undefined,"sheet");
     if (source === "demo") sheet.append(node("div","ข้อมูลสมมติ · ใช้ทดสอบเท่านั้น","demoStamp"));
     const meta = node("div",undefined,"paperMeta");
-    meta.append(node("strong","SC HR  /  HQ000"),node("span","ฉบับตรวจสอบ · "+A.period(...currentRange)+
-      "   ·   หน้า "+page+"/"+pages));
+    meta.append(node("strong","SC HR  /  HQ000"),node("span",A.period(a,b)),
+      node("span",A.payPeriod(a,b)+"   ·   "+page+"/"+pages));
     const table = node("table",undefined,"paper");
     const cols = node("colgroup");
     for (let i=0; i<8; i++) cols.append(node("col"));
@@ -173,17 +199,29 @@
     const body = table.createTBody();
     for (const d of rows) {
       const tr = body.insertRow();
-      if (d.weekday === 0) tr.className = "weekend";
+      if (d.off) tr.className = "weekend";
       const [y,m,day] = d.date.split("-").map(Number);
-      const description = d.kind === "empty" ? (d.weekday === 0 ? "วันอาทิตย์" : "") :
-        (d.kind === "review" ? "ตรวจ "+d.events.length+" รายการ" : name);
+      const description = d.off ? (d.events.length?"หยุด (OFF) · มีสแกน":"หยุด (OFF)") :
+        (d.events.length ? (d.kind === "review" ? "ตรวจ "+d.events.length+" รายการ" : name) :
+           d.blank ? "ตารางว่าง" : d.kind==="noRoster" ? "ยังไม่มีตาราง" : "");
       const tentative = show && d.suggested;
       for (const s of [day,m,y+543,description,d.first,""]) cell(tr,s);
       cell(tr,tentative ? d.suggested+"*" : d.last,tentative ? "tentative" : "");
       cell(tr,"");
     }
     const details = node("div",undefined,"notes");
-    details.append(node("div","เวลาตามเครื่องลงเวลา · วันว่างหมายถึงไม่พบรายการในชุดนี้ โปรดตรวจสอบกับฝ่ายบุคคล"));
+    if(result.derived){
+      const info=node("div",undefined,"paperSummary");
+      const scans=rows.filter(d=>d.events.length).length, singles=rows.filter(d=>d.events.length===1).length;
+      const off=rows.filter(d=>d.off).length;
+      info.append(node("strong","สแกน "+scans+" วัน   ·   ครั้งเดียว "+singles+" วัน"+(result.calendar?"   ·   หยุด "+off+" วัน":"")));
+      if(result.calendar) info.append(node("span",coverage(result,rows),incomplete(result.calendar,rows)?"incomplete":""));
+      details.append(info,node("div","ใช้สแกนครั้งแรกเป็นเวลาเข้าและครั้งสุดท้ายเป็นเวลาออก วันสแกนครั้งเดียวเว้นช่องที่ขาดให้ตรวจสอบ"));
+    }
+    if (result.calendar) {
+      details.append(node("div",calendarLine(result,rows)+"   ·   ช่องว่างยังใช้สรุปการขาดงานไม่ได้"));
+      if (rows.some(d=>d.kind==="offScan")) details.append(node("b","พบการสแกนในวันหยุด โปรดตรวจสอบกับฝ่ายบุคคล"));
+    } else details.append(node("div","ไม่มีตารางงานแนบ วันที่ไม่มีรายการยังสรุปว่าขาดงานไม่ได้"));
     if (result.candidates) details.append(node("div",show ?
       "* เวลาที่รอยืนยันมาจาก Check In ครั้งหลังของวัน ยังไม่มี Check Out ที่ยืนยันจากเครื่อง" :
       "เว้นช่องเวลาออกเมื่อพบเพียง Check In กรุณาตรวจสอบเวลาจากรายการต้นทาง"));
@@ -198,7 +236,7 @@
     $("print").disabled = true;
     if (!result || expire()) return;
     const name = $("person").value.trim();
-    if (!result.punches) {
+    if (!result.punches && !result.off) {
       $("hint").textContent = "ไม่พบข้อมูลในช่วงที่เลือก ลองเปลี่ยนรอบหรือวันที่";
       return;
     }
@@ -207,9 +245,9 @@
       return;
     }
     const size = name.length > 42 ? 8 : name.length > 24 ? 12 : 16;
-    const pages = Math.ceil(result.rows.length/size);
-    const span = Math.ceil(result.rows.length/pages);
-    for (let i=0; i<pages; i++) $("sheets").append(paper(result.rows.slice(i*span,(i+1)*span),i+1,pages,name));
+    const parts=A.splitPeriods(result.rows,$("period").value,size);
+    const pages=parts.length;
+    parts.forEach((part,i)=>$("sheets").append(paper(part,i+1,pages,name)));
     $("hint").textContent = "แบบพิมพ์ A4 จำนวน "+pages+" หน้า · รวมทุกวันในรอบ · เว้นช่องตรวจสอบให้ลงนาม";
     $("print").disabled = false;
   }
@@ -222,19 +260,28 @@
     $("apply").disabled = true;
     try {
       A.countDays(a,b);
-      let rows = events;
+      let rows = events, calendar=null;
       if (source === "personal") {
-        const reply = await remote("/me?" + new URLSearchParams({from:a,to:b}));
+        const reply = await remote("/payroll?" + new URLSearchParams({from:a,to:b}));
         if (generation !== revision || expire()) return;
         rows = A.fromServer(reply.times,a,b);
+        calendar=reply.calendar;
       }
-      result = A.summarize(rows,a,b);
+      result = source==="file" ? A.summarize(rows,a,b) : A.payroll(rows,a,b,calendar);
       currentRange = [a,b];
-      $("summary").textContent = A.period(a,b)+" · "+result.rows.length+" วัน";
+      const parts=A.splitPeriods(result.rows,$("period").value);
+      $("summary").textContent = ["pair","sequence"].includes($("period").value) ?
+        parts.map(x=>A.period(x.a,x.b)).join("   /   ") : A.period(a,b)+" · "+result.rows.length+" วัน";
+      $("basis").textContent=result.derived ? "สแกนหลายครั้ง ใช้เวลาแรกเข้าและเวลาสุดท้ายออก" : "ยึดสถานะจากไฟล์ CSV";
+      $("scheduleStatus").textContent=calendar ?
+        [calendarLine(result,result.rows),coverage(result,result.rows),"สแกนครั้งเดียวหรือสแกนในวันหยุด ให้ตรวจสอบก่อนส่งบัญชี"].filter(Boolean).join("   ·   ") :
+        "ไม่มีตารางงานส่วนตัวในโหมดนี้ วันว่างยังสรุปว่าขาดงานไม่ได้";
       $("punches").textContent = result.punches;
       $("working").textContent = result.days;
       $("review").textContent = result.review;
-      $("missing").textContent = result.rows.length-result.days;
+      $("daysOff").textContent=calendar ? result.off : "—";
+      $("missing").textContent = result.missing ?? result.rows.length-result.days;
+      $("suggestionChoice").hidden = !result.candidates;
       $("suggestions").disabled = !result.candidates;
       if (!result.candidates) $("suggestions").checked = false;
       records();
@@ -255,7 +302,7 @@
     $("person").readOnly = kind === "demo";
     $("person").value = kind === "demo" ? "พนักงานตัวอย่าง" : "";
     $("month").value = month;
-    $("period").value = kind === "file" && !events.some(e=>e.date.slice(0,7)===month &&
+    $("period").value = kind === "personal" ? "pair" : kind === "file" && !events.some(e=>e.date.slice(0,7)===month &&
       Number(e.date.slice(-2))>=11 && Number(e.date.slice(-2))<=25) ? "month" : "hr";
     setPreset();
     apply();

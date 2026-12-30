@@ -7,6 +7,7 @@ const express = require("express");
 const cookieParser = require("cookie-parser");
 const { exact, batch, interval } = require("./events");
 const { openStore } = require("./store");
+const { parseSync } = require("./payroll");
 
 const endpoint = "/api/hr-clock/v1";
 const webDir = path.resolve(__dirname, "../../../sc-hr-web");
@@ -151,6 +152,14 @@ function apiRouter(store, now) {
     if (inserted === null) return fail(res,409,"SOURCE_CONFLICT");
     res.json({received:rows.length, inserted, replayed:rows.length-inserted});
   }));
+  api.post("/device/sync", device("sync"), json, run(async (req,res) => {
+    const {grant,hash}=res.locals.hr;
+    const body=parseSync(req.body,grant);
+    if (!body) return fail(res,400,"INVALID_DATA");
+    const ack=await store.appendSync(hash,body);
+    if (!ack) return fail(res,409,"SOURCE_CONFLICT");
+    res.json({received:ack.received,inserted:ack.inserted,replayed:ack.received-ack.inserted});
+  }));
   api.post("/device/ticket", device("view"), json, run(async (req,res) => {
     if (!exact(req.body,[])) return fail(res,400,"INVALID_DATA");
     const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -177,7 +186,7 @@ function apiRouter(store, now) {
     res.cookie(cookie,token,{...cookieOpts,maxAge:sessionMs});
     res.json({expires_in:sessionMs/1000,proof});
   }));
-  api.get("/me", run(async (req,res) => {
+  api.get(["/me","/payroll"], run(async (req,res) => {
     const hash = session(req);
     if (!hash) return forbidden(res);
     const who = await store.grant(hash,"view");
@@ -185,7 +194,13 @@ function apiRouter(store, now) {
     const range = interval(req.query);
     if (!range) return fail(res,400,"INVALID_RANGE");
     const times = await store.list(who,range);
-    res.json({times:times.map(({punch_time,state,upload_time}) => ({punch_time,state,upload_time}))});
+    const reply={times:times.map(({punch_time,state,upload_time}) => ({punch_time,state,upload_time}))};
+    if (req.path==="/payroll") {
+      const {months,checked,since,through}=await store.calendar(who,range);
+      reply.calendar={checked,since,through,months:months.map(({month,corrected,off,blank,checked}) =>
+        ({month,corrected,off,blank,checked}))};
+    }
+    res.json(reply);
   }));
   api.post("/logout", json, (req,res) => {
     if (!session(req,true)) return forbidden(res);

@@ -107,8 +107,10 @@
       <div class="controls">
         <label class="person">ชื่อบนใบพิมพ์<input type="text" id="person" maxlength="70" placeholder="กรอกชื่อและนามสกุล" autocomplete="off"></label>
         <label>รอบลงเวลา<select id="period">
-          <option value="hr">11–25 ของเดือน</option>
-          <option value="cross">26 เดือนก่อน – 10</option>
+          <option value="pair">2 ใบ · เดือนจ่ายเดียวกัน</option>
+          <option value="sequence">2 ใบ · 11 ถึง 10 เดือนถัดไป</option>
+          <option value="hr">11–25 · รอบจ่าย 30</option>
+          <option value="cross">26 เดือนก่อน – 10 · จ่าย 15</option>
           <option value="month">เต็มเดือน</option>
           <option value="manual">กำหนดเอง</option>
         </select></label>
@@ -118,8 +120,9 @@
         <button type="button" class="secondary" id="apply">แสดงผล</button>
       </div>
       <div class="checklist">
-        <label><input type="checkbox" id="suggestions">รวมเวลาออกที่รอยืนยันในใบพิมพ์ พร้อมเครื่องหมาย *</label>
+        <label id="suggestionChoice" hidden><input type="checkbox" id="suggestions">รวมเวลาออกที่รอยืนยันในใบพิมพ์ พร้อมเครื่องหมาย *</label>
         <label><input type="checkbox" id="only">แสดงเฉพาะวันที่มีรายการบนหน้าจอ</label>
+        <span class="basis" id="basis"></span>
       </div>
     </div>
     <section class="panel results" aria-label="รายการลงเวลา">
@@ -127,9 +130,10 @@
         <div><span>รายการสแกน</span><strong id="punches">—</strong></div>
         <div><span>วันที่มีรายการ</span><strong id="working">—</strong></div>
         <div><span>วันที่ต้องตรวจ</span><strong id="review">—</strong></div>
-        <div><span>วันที่ไม่มีรายการ</span><strong id="missing">—</strong></div>
+        <div><span>หยุดตามตาราง</span><strong id="daysOff">—</strong></div>
+        <div><span>ไม่มีสแกน ยกเว้น OFF</span><strong id="missing">—</strong></div>
       </div>
-      <div class="notice">* หากพบ Check In สองครั้งห่างกันอย่างน้อย 4 ชั่วโมง ระบบจะแสดงครั้งหลังเพื่อให้ตรวจสอบเท่านั้น วันที่ไม่มีรายการยังสรุปว่าขาดงานไม่ได้</div>
+      <div class="notice" id="scheduleStatus" role="status"></div>
       <div class="scroll" tabindex="0" aria-label="ตารางเวลารายวัน">
         <table>
           <thead><tr><th>วันที่</th><th>เข้างาน</th><th>ออกงาน</th><th>สถานะ</th><th>รายการจริง</th></tr></thead>

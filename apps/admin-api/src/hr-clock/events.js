@@ -45,4 +45,4 @@ function batch(body) {
   return rows.sort((a, b) => a.punch_time.localeCompare(b.punch_time));
 }
 
-module.exports = { exact, interval, batch };
+module.exports = { exact, interval, batch, safeDate, stamp };
