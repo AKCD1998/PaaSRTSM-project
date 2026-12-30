@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f8f8">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>SC HR Clock · ใบลงเวลาทำงาน</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/hr/clock.css">
+  <script defer src="/hr/attendance.js"></script>
+  <script defer src="/hr/clock.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6Z"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16c0 1 1 2 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8m-8 4h5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="printIcon" viewBox="0 0 24 24"><path d="M6 8V3h12v5m0 10h2a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2M6 14h12v7H6zM17 11h1"/></symbol>
+  <symbol id="building" viewBox="0 0 24 24"><path d="M3 21h18M6 21V4h12v17M10 8h.2M14 8h.2M10 12h.2M14 12h.2M10 21v-5h4v5"/></symbol>
+  <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"/></symbol>
+</svg>
+<header class="site-head screen">
+  <div class="wrap bar">
+    <a class="brand" href="/hr/" aria-label="SC HR Clock หน้าหลัก">
+      <span class="mark"><svg class="ic"><use href="#clock"/></svg></span><b>SC</b> HR Clock
+    </a>
+    <div class="office"><svg class="ic"><use href="#building"/></svg>HQ000 <span>· สำนักงานใหญ่</span></div>
+  </div>
+</header>
+<main class="wrap screen">
+  <noscript>กรุณาเปิด JavaScript เพื่อแสดงใบลงเวลา</noscript>
+  <section id="welcome" hidden>
+    <div class="lead">
+      <p class="kicker">ATTENDANCE</p>
+      <h1>ใบลงเวลาทำงาน</h1>
+      <p>ตรวจเวลาเข้าออกจากเครื่องสแกน แล้วพิมพ์แบบฟอร์มส่งฝ่ายบุคคล</p>
+    </div>
+    <div class="landing">
+      <div class="panel import">
+        <h2>เปิดไฟล์ลงเวลา</h2>
+        <p>ใช้ไฟล์ CSV ของคุณคนเดียวจาก BioTime หรือ ClockBox</p>
+        <div class="drop" id="drop">
+          <span class="docicon"><svg class="ic"><use href="#file"/></svg></span>
+          <strong>ลากไฟล์ CSV มาวางที่นี่</strong>
+          <span class="small">UTF-8 · ไม่เกิน 2 MB</span>
+          <input hidden type="file" id="fileInput" accept=".csv,text/csv">
+          <button type="button" class="primary" id="choose">เลือกไฟล์จากเครื่อง</button>
+        </div>
+        <div class="privacy"><svg class="ic"><use href="#shield"/></svg>
+          <span>หน้านี้อ่านไฟล์ในเบราว์เซอร์เท่านั้น ไม่มีการอัปโหลดข้อมูลพนักงาน</span>
+        </div>
+      </div>
+      <div class="sample">
+        <div class="art" aria-hidden="true">
+          <div class="arc"></div>
+          <div class="stack"><div class="mini">
+            <div class="miniHead"><svg class="ic"><use href="#calendar"/></svg> บันทึกลงเวลาทำงาน</div>
+            <div class="miniCols"><b>วันที่</b><b>เข้างาน</b><b>ออกงาน</b></div>
+            <div><b>11</b><span>07:54</span><span>17:03</span></div>
+            <div><b>12</b><span>08:02</span><span class="markTime">17:11*</span></div>
+            <div><b>13</b><span>—</span><span>—</span></div>
+          </div></div>
+        </div>
+        <div class="sampleText">
+          <h2>ลองดูใบลงเวลาตัวอย่าง</h2>
+          <p>ทดลองเลือกรอบ ตรวจรายการที่ต้องยืนยัน และดูแบบพิมพ์ A4 ด้วยข้อมูลสมมติ</p>
+          <button type="button" class="ghost" id="demo">เปิดตัวอย่าง <svg class="ic"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div id="accountLink" __ACCOUNT_VISIBILITY__>
+      <a href="/hr/account/">ดูรายการส่วนตัวด้วยรหัสครั้งเดียวจาก ClockBox <svg class="ic"><use href="#arrow"/></svg></a>
+    </div>
+    <details class="help">
+      <summary>ต้องใช้ไฟล์แบบไหน</summary>
+      <p>เลือกไฟล์สำรอง CSV รายบุคคลที่มี 5 คอลัมน์ ได้แก่ Date, Time, Punch State, Device Name และ Upload Time หรือไฟล์ภาษาอังกฤษ 10 คอลัมน์ที่ส่งออกจากหน้า Transactions ของ BioTime โดยกรองพนักงานและเครื่องไว้ก่อน</p>
+      <p>ไฟล์สำรองไม่มีรหัสพนักงาน โปรดเลือกไฟล์ของคุณเอง ระบบจะแสดงเวลาตามเครื่องสแกนและไม่แก้ไขข้อมูลต้นทาง</p>
+    </details>
+  </section>
+
+  <section class="panel sign" id="signin" hidden>
+    <svg class="ic"><use href="#shield"/></svg>
+    <h1>ดูเวลาของฉัน</h1>
+    <p>กรอกรหัสใช้ครั้งเดียวจาก ClockBox บนเครื่องที่ลงทะเบียน รหัสมีอายุ 2 นาที</p>
+    <label for="code">รหัส 16 ตัว</label>
+    <input type="password" id="code" autocomplete="one-time-code" maxlength="24" spellcheck="false" placeholder="•••• •••• •••• ••••">
+    <button type="button" class="primary" id="login">เปิดใบลงเวลา</button>
+    <a href="/hr/">กลับไปเปิดไฟล์ในเครื่อง</a>
+  </section>
+
+  <div class="alert" role="alert" id="error" hidden></div>
+  <section id="report" hidden>
+    <div class="reportHead">
+      <div>
+        <div class="mode" id="mode"></div>
+        <h1 id="reportTitle" tabindex="-1">ใบลงเวลาทำงาน</h1>
+        <p id="summary"></p>
+      </div>
+      <div class="actions">
+        <button type="button" class="secondary" id="leave">ปิดข้อมูล</button>
+        <button type="button" class="primary" id="print" disabled><svg class="ic"><use href="#printIcon"/></svg>พิมพ์ / PDF</button>
+      </div>
+    </div>
+    <div class="panel filters">
+      <div class="controls">
+        <label class="person">ชื่อบนใบพิมพ์<input type="text" id="person" maxlength="70" placeholder="กรอกชื่อและนามสกุล" autocomplete="off"></label>
+        <label>รอบลงเวลา<select id="period">
+          <option value="hr">11–25 ของเดือน</option>
+          <option value="cross">26 เดือนก่อน – 10</option>
+          <option value="month">เต็มเดือน</option>
+          <option value="manual">กำหนดเอง</option>
+        </select></label>
+        <label>เดือน<input id="month" type="month" min="2000-01" max="2099-12"></label>
+        <label>จากวันที่<input type="date" id="from" min="2000-01-01" max="2099-12-31"></label>
+        <label>ถึงวันที่<input type="date" id="to" min="2000-01-01" max="2099-12-31"></label>
+        <button type="button" class="secondary" id="apply">แสดงผล</button>
+      </div>
+      <div class="checklist">
+        <label><input type="checkbox" id="suggestions">รวมเวลาออกที่รอยืนยันในใบพิมพ์ พร้อมเครื่องหมาย *</label>
+        <label><input type="checkbox" id="only">แสดงเฉพาะวันที่มีรายการบนหน้าจอ</label>
+      </div>
+    </div>
+    <section class="panel results" aria-label="รายการลงเวลา">
+      <div class="stats" aria-live="polite">
+        <div><span>รายการสแกน</span><strong id="punches">—</strong></div>
+        <div><span>วันที่มีรายการ</span><strong id="working">—</strong></div>
+        <div><span>วันที่ต้องตรวจ</span><strong id="review">—</strong></div>
+        <div><span>วันที่ไม่มีรายการ</span><strong id="missing">—</strong></div>
+      </div>
+      <div class="notice">* หากพบ Check In สองครั้งห่างกันอย่างน้อย 4 ชั่วโมง ระบบจะแสดงครั้งหลังเพื่อให้ตรวจสอบเท่านั้น วันที่ไม่มีรายการยังสรุปว่าขาดงานไม่ได้</div>
+      <div class="scroll" tabindex="0" aria-label="ตารางเวลารายวัน">
+        <table>
+          <thead><tr><th>วันที่</th><th>เข้างาน</th><th>ออกงาน</th><th>สถานะ</th><th>รายการจริง</th></tr></thead>
+          <tbody id="records"></tbody>
+        </table>
+      </div>
+    </section>
+    <p id="hint" class="hint" role="status"></p>
+  </section>
+</main>
+<footer class="wrap site-foot screen">SC HR Clock <span>·</span> HQ000 <span>·</span> เวลาตามเครื่องลงเวลา</footer>
+<div id="sheets"></div>
+</body>
+</html>

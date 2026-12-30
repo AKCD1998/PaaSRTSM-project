@@ -5,6 +5,7 @@ const express = require("express");
 const cookieParser = require("cookie-parser");
 const { loadConfig } = require("./config");
 const { createDbPool } = require("./db");
+const hrClock = require("./hr-clock");
 const {
   requestContextMiddleware,
   createLoginRateLimiter,
@@ -213,6 +214,8 @@ function createApp(overrides = {}) {
     res.set("x-request-id", req.requestId);
     next();
   });
+  // Isolated same-origin HR routes. Do not share inventory auth, CORS, or its pool.
+  const clock = hrClock.mount(app, { databaseUrl: process.env.SC_HR_DATABASE_URL });
   app.use(createCorsMiddleware(config));
   app.use(automationReadGate(db));
   app.use("/api/stock-count-jobs-001", createStockCount001Router({ config, db }));
@@ -649,14 +652,14 @@ function createApp(overrides = {}) {
   });
 
   return {
-    app, db, config, bossAppointmentsDb,
+    app, db, config, clock, bossAppointmentsDb,
     bossAppointmentsGoogle: bossAppointments ? bossAppointmentsGoogle : null,
     bossAppointmentsLine: bossAppointments ? bossAppointmentsLine : null,
   };
 }
 
 async function startServer() {
-  const { app, config, db, bossAppointmentsDb, bossAppointmentsGoogle, bossAppointmentsLine } = createApp();
+  const { app, config, db, clock, bossAppointmentsDb, bossAppointmentsGoogle, bossAppointmentsLine } = createApp();
   const stopBossAppointmentsGoogle = bossAppointmentsGoogle?.startWorker();
   const stopBossAppointmentsLine = bossAppointmentsLine?.startWorker();
   const stopSelfieArchive=require('./services/scpdaSelfieArchive').startArchiveWorker({config,db});
@@ -712,6 +715,7 @@ async function startServer() {
     if (stockRecommendationCronTask) stockRecommendationCronTask.stop();
     server.close(async () => {
       await appointmentsStopped;
+      await clock.close();
       if (bossAppointmentsDb) await bossAppointmentsDb.end();
       if (db && typeof db.end === "function") {
         await db.end();
