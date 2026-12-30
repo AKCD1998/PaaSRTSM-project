@@ -1,6 +1,7 @@
 "use strict";
 
 const { Pool } = require("pg");
+const payroll = require("./payroll");
 
 // Fail closed even for an accidental copy of another application's URL.
 // No pg connection-string options may override TLS, role, or database.
@@ -27,14 +28,21 @@ const recordSet = "jsonb_to_recordset($3::jsonb) AS x(id text,punch_time text,st
 function storage(pool) {
   return {
     async grant(hash, action) {
+      if (action === "sync") return payroll.syncGrant(pool,hash);
       const r = await pool.query(
         "SELECT source_key AS source, subject_key AS subject, " +
-        "to_char(date_from,'YYYY-MM-DD') AS start, to_char(date_to,'YYYY-MM-DD') AS finish " +
+        "to_char(date_from,'YYYY-MM-DD') AS start, to_char(date_to,'YYYY-MM-DD') AS finish, " +
+        "to_regclass('sc_hr.sync_links') IS NOT NULL AS extended " +
         "FROM sc_hr.grants WHERE digest=$1 AND action=$2 AND enabled AND expires_at>now() " +
         "AND current_database()='sc_hr_clock' AND current_user='sc_hr_clock_app'",
         [hash, action]);
-      return r.rows[0] || null;
+      if (!r.rows.length) return null;
+      const {extended,...who}=r.rows[0];
+      if (extended && action==="view") who.viewer=hash;
+      return who;
     },
+    appendSync: (digest,packet) => payroll.appendSync(pool,digest,packet),
+    calendar: (who,range) => payroll.calendar(pool,who,range),
     async list(who, range) {
       const r = await pool.query(
         "SELECT to_char(punch_at,'YYYY-MM-DD HH24:MI:SS') AS punch_time, punch_state AS state, " +
@@ -43,8 +51,11 @@ function storage(pool) {
         "AND punch_at >= GREATEST($3::date,$5::date) AND punch_at < LEAST($4::date,$6::date)+1 " +
         "ORDER BY punch_at LIMIT 10001",
         [who.source, who.subject, range.from, range.to, who.start, who.finish]);
-      if (r.rows.length > 10000) throw new Error("HR_RESULT_LIMIT");
-      return r.rows.map(({ punch_time, state, upload_time }) => ({ punch_time, state, upload_time }));
+      const rows = r.rows;
+      if(who.viewer) rows.push(...await payroll.extraTimes(pool,who,range));
+      if (rows.length > 10000) throw new Error("HR_RESULT_LIMIT");
+      return rows.sort((a,b)=>a.punch_time.localeCompare(b.punch_time))
+        .map(({ punch_time, state, upload_time }) => ({ punch_time, state, upload_time }));
     },
     async append(who, events) {
       const c = await pool.connect();

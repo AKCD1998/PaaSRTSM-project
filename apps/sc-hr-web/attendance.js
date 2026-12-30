@@ -9,7 +9,8 @@
   const short = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
   const days = ["อาทิตย์","จันทร์","อังคาร","พุธ","พฤหัสบดี","ศุกร์","เสาร์"];
   const labels = { empty: "ไม่มีรายการ", single: "แตะครั้งเดียว", candidate: "รอยืนยันเวลาออก",
-    explicit: "ระบุเข้าและออก", review: "ตรวจรายการ" };
+    explicit: "ระบุเข้าและออก", review: "ตรวจรายการ", span: "ครั้งแรก–สุดท้าย",
+    off: "หยุด (OFF)", offScan: "หยุด · มีสแกน", noShift: "ตารางว่าง", noRoster: "ยังไม่มีตาราง" };
   function check(ok, message) { if (!ok) throw new Error(message); }
   const iso = d => d.toISOString().slice(0, 10);
   const day = s => new Date(s + "T00:00:00Z");
@@ -35,6 +36,8 @@
     check(validDate(month + "-01"), "กรุณาเลือกเดือน");
     const last = iso(new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(-2)), 0)));
     if (range === "hr") return [month + "-11",month + "-25"];
+    if (range === "pair") return [plus(month+"-01",-1).slice(0,7)+"-26",month+"-25"];
+    if (range === "sequence") return [month+"-11",plus(last,1).slice(0,7)+"-10"];
     if (range === "cross") return [plus(month + "-01",-1).slice(0,7) + "-26",month + "-10"];
     return [month + "-01",last];
   }
@@ -157,6 +160,57 @@
       review:rows.filter(d=>d.kind!=="empty" && d.kind!=="explicit").length,
       candidates:rows.filter(d=>d.kind==="candidate").length};
   }
+  // The personal payroll view derives endpoints without modifying source events.
+  function payroll(events,a,b,calendar=null) {
+    const base=summarize(events,a,b);
+    const rosters=new Map();
+    for (const m of calendar?.months || []) {
+      check(validDate(m.month+"-01") && !rosters.has(m.month) && typeof m.corrected==="boolean" &&
+        [m.off,m.blank].every(list=>Array.isArray(list) && list.every(n=>Number.isInteger(n) && n>=1 &&
+          validDate(m.month+"-"+String(n).padStart(2,"0")))) && !m.off.some(x=>m.blank.includes(x)),
+        "ตารางงานไม่สมบูรณ์ กรุณาตรวจตารางต้นทาง");
+      rosters.set(m.month,m);
+    }
+    const rows=base.rows.map(d=>{
+      const m=rosters.get(d.date.slice(0,7)), n=Number(d.date.slice(-2));
+      const off=!!m?.off.includes(n), blank=!!m?.blank.includes(n);
+      const first=d.events[0], end=d.events.at(-1);
+      const multiple=!!first && first.time!==end.time;
+      const oneOut=!multiple && first?.state==="Check Out";
+      const kind=off ? (first?"offScan":"off") : multiple ? "span" : first ? "single" :
+        blank ? "noShift" : !m && calendar ? "noRoster" : "empty";
+      return {...d,kind,off,blank,scheduled:!!m && !off && !blank,
+        first:oneOut ? "" : first?.time || "", last:multiple||oneOut ? end.time : "",
+        suggested:"", sourceMonth:m?.month || "", corrected:m?.corrected};
+    });
+    return {...base,rows,calendar,derived:true,candidates:0,
+      review:rows.filter(d=>["offScan","single"].includes(d.kind)).length,
+      off:rows.filter(d=>d.off).length,
+      missing:rows.filter(d=>!d.off && !d.events.length).length};
+  }
+  function payPeriod(a,b) {
+    const month=b.slice(0,7);
+    if(a.endsWith("-26") && b.endsWith("-10") && a===preset(month,"cross")[0])
+      return "รอบจ่าย "+thai(month+"-15");
+    if(a===month+"-11" && b===month+"-25")
+      return validDate(month+"-30") ? "รอบจ่าย "+thai(month+"-30") : "รอบปลายเดือน ก.พ. · รอยืนยันวันจ่าย";
+    return "ฉบับตรวจสอบ";
+  }
+  function splitPeriods(rows,mode,maxRows=16) {
+    let spans=[rows];
+    if(mode==="pair" || mode==="sequence") {
+      const boundary=mode==="pair" ? "-11" : "-26";
+      const index=rows.findIndex((r,i)=>i>0 && r.date.endsWith(boundary));
+      check(index>0,"ตรวจรอบเงินเดือนอีกครั้ง");
+      spans=[rows.slice(index),rows.slice(0,index)];
+      if(mode==="sequence") spans.reverse();
+    }
+    return spans.flatMap(group=>{
+      const count=Math.ceil(group.length/maxRows), size=Math.ceil(group.length/count);
+      return Array.from({length:count},(_,i)=>({rows:group.slice(i*size,(i+1)*size),
+        a:group[0].date,b:group.at(-1).date}));
+    });
+  }
   function demo(month) {
     const list = [
       [11,"07:54:08","Check In"],[11,"17:03:52","Check Out"],
@@ -170,7 +224,8 @@
     ];
     return list.map(([d,t,state]) => event(month+"-"+d,t,state,""));
   }
-  const api = {days,months,short,labels,thai,period,countDays,preset,safeText,readCsv,fromServer,summarize,demo,plus};
+  const api = {days,months,short,labels,thai,period,countDays,preset,safeText,readCsv,fromServer,summarize,
+    payroll,payPeriod,splitPeriods,demo,plus};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SCClock = Object.freeze(api);
 })(globalThis);

@@ -89,7 +89,15 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--green);margin:0}
 .checklist{column-gap:28px;flex-wrap:wrap;margin-top:17px}
 .checklist label{font-weight:450;color:#405b64}
 .results{margin-top:18px;overflow:hidden}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);padding:20px 0}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:20px 0}
+.dayOff td{background:#fff7e8}
+.basis{color:#4b6973;font-size:13px}
+#suggestionChoice[hidden]{display:none}
+#scheduleStatus{line-height:1.75;overflow-wrap:anywhere}
+#records .pill.span{background:#e2f3ea;color:#126344}
+#records .pill.off{background:#ffe8bb;color:#7b4805}
+#records .pill.offScan{background:#ffded0;color:#912f10}
+@media(min-width:901px){.controls{grid-template-columns:1.27fr 1.42fr 1.05fr 1fr 1fr auto}}
 .stats div{padding:0 24px;color:var(--muted);font-size:14px;border-left:1px solid var(--line);display:flex;gap:6px;flex-direction:column}
 .stats div:first-child{border:none}
 .stats strong{font:650 29px/1.25 system-ui,sans-serif;color:var(--ink)}
@@ -133,6 +141,10 @@ table{border-collapse:collapse;width:100%}
   .actions button{padding:9px 12px}.drop strong{font-size:16px}.office{font-size:13px}.help summary{padding:5px 0}
 }
 @page{size:A4 portrait;margin:12mm}
+@media screen and (max-width:700px){
+  .stats div:nth-child(5){border-left:none;grid-column:1/-1}
+  .controls label:has(#period){grid-column:1/-1}
+}
 @media print{
   html,body{background:white;margin:0;padding:0;color:#152c37;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   .screen{display:none!important}
@@ -140,18 +152,24 @@ table{border-collapse:collapse;width:100%}
   .sheet{break-after:page;break-inside:avoid;font:10pt/1.4 "Leelawadee UI",Tahoma,sans-serif}
   .sheet:last-child{break-after:auto}
   .paperMeta,.signatures{display:flex;justify-content:space-between;gap:5mm;margin:3mm 0}
-  .paperMeta{font-size:9pt}
-  .paper{table-layout:fixed;font-size:9.5pt;text-align:center;color:#122b38}
+  .paperMeta{font-size:10pt}
+  .paper{width:99.6%;margin:auto;table-layout:fixed;font-size:10.5pt;text-align:center;color:#122b38;border:.3mm solid #627688}
   .paper col:nth-child(-n+2){width:6%}.paper col:nth-child(3){width:10%}.paper col:nth-child(4){width:25%}
   .paper col:nth-child(5),.paper col:nth-child(7){width:14%}.paper col:nth-child(6){width:12%}.paper col:nth-child(8){width:13%}
   .paper td,.paper th{border:.25mm solid #627688;padding:.8mm .4mm;overflow-wrap:anywhere}
   .paper th{background:#e3f1f7;height:8mm}
   .paper .title th{background:#93bfdc;font-size:15pt;height:11mm}
   .paper .who th{background:#cfebf6;font-size:10pt}
-  .paper td{height:10mm}
+  .paper td{height:11.25mm}
+  .paper td:nth-child(5),.paper td:nth-child(7){font-variant-numeric:tabular-nums}
+  .paper .weekend td:nth-child(4){font-size:9.6pt}
+  .paperMeta{align-items:center;gap:1mm;flex-wrap:wrap}
+  .weekend td:nth-child(4){font-weight:bold;color:#674204}
   .paper .weekend td{background:#ffdfac}
   .paper .tentative{font-weight:bold;color:#784509}
-  .notes{font-size:9pt;line-height:1.5;margin:4mm 0}
-  .signatures{margin-top:10mm;font-size:9pt}
+  .notes{font-size:9.5pt;line-height:1.48;margin:3.5mm 0}
+  .paperSummary{display:flex;gap:3mm;justify-content:space-between;align-items:center;color:#183e50;margin-bottom:1.5mm}
+  .incomplete{color:#723c12;font-weight:700}
+  .signatures{margin-top:11mm;font-size:9.8pt}
   .demoStamp{font-size:11pt;font-weight:700;background:#fff0d5;padding:1.6mm;text-align:center;margin-bottom:2mm}
 }
